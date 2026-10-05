@@ -1,0 +1,10 @@
+{
+    "makefile.launchConfigurations": [
+        {
+            "cwd": "c:\\Users\\keega\\Personal\\Custom_Digital_Pedal\\Pedal_FW\\build",
+            "binaryPath": "c:\\Users\\keega\\Personal\\Custom_Digital_Pedal\\Pedal_FW\\build\\Pedal_FW.elf",
+            "binaryArgs": []
+        }
+    ],
+    "makefile.buildLog": "./"
+}
