@@ -1,12 +1,15 @@
 #include "ioState.h"
 
-volatile float linpots[LINPOT_COUNT] = {};
+volatile uint32_t globalTick = 0;
+volatile float pots[LINPOT_COUNT] = {};
 
-enum io_state_t ioState = IO_STATE_DISABLED;
-bool effectEnabled = false;
+volatile io_state_t ioState = IO_STATE_DISABLED;
+volatile stereo_state_t stereoState = STEREO_PINGPONG;
+volatile bool effectEnabled = false;
 
-static void Init_State(void) {
+void Init_State(void) {
+    globalTick = 0;
     for (int i = 0; i < LINPOT_COUNT; i++) {
-        linpots[i] = 0.0;
+        pots[i] = 0.0;
     }
 }
