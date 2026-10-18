@@ -14,32 +14,32 @@ const float FLOAT_1_0 = 1.0f;
 // every config points at a value from 0 to 1 (a pot or a FLOAT_ constant)
 
 /// @brief scale applied onto the dry -> wet conversion into delay
-const volatile float* configDelayStrength = &FLOAT_1_0;
+const volatile float* configDelayStrength = &FLOAT_0_0;
 
 /// @brief length between delay replaying
-const volatile float* configDelayLength = &pots[0];
+const volatile float* configDelayLength = &FLOAT_0_0;
 
-const volatile float* configDelaySustain = &pots[1];
+const volatile float* configDelaySustain = &FLOAT_0_0;
 
 /// @brief brightness of the repeats, 0 = dark, 1 = bright
 const volatile float* configDelayTone = &FLOAT_0_5;
 
 /// @brief level of the repeats added on top of the chorus output
-const volatile float* configDelayMix = &FLOAT_0_5;
+const volatile float* configDelayMix = &FLOAT_0_0;
 
-const volatile float* configChorusModulationScale = &pots[2];
+const volatile float* configChorusModulationScale = &FLOAT_0_0;
 
-const volatile float* configChorusModulationSpeed = &pots[3];
+const volatile float* configChorusModulationSpeed = &FLOAT_0_0;
 
 const volatile float* configChorusFeedbackStrength = &FLOAT_0_0;
 
-const volatile float* configChorusFeedbackLength = &pots[4];
+const volatile float* configChorusFeedbackLength = &FLOAT_0_0;
 
 /// @brief dry -> chorus crossfade, 0.5 = classic chorus
-const volatile float* configChorusMix = &FLOAT_0_5;
+const volatile float* configChorusMix = &FLOAT_0_0;
 
 /// @brief STEREO_PANLEFT / STEREO_PANRIGHT: how far each repeat steps towards the side
-const volatile float* configPanSpeed = &pots[5];
+const volatile float* configPanSpeed = &FLOAT_0_5;
 
 // code for effects module -------------------------------------------------------------
 

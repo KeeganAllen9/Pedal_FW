@@ -25,16 +25,20 @@ typedef enum stereo_state_t {
     STEREO_PANRIGHT = 0x03
 } stereo_state_t;
 
-/// @brief incremented every 10ms by main
+/// @brief incremented every 20ms by main
 extern volatile uint32_t globalTick;
 extern volatile io_state_t ioState;
 extern volatile stereo_state_t stereoState;
 extern volatile bool effectEnabled;
 
-/// @brief state of each linpot, from 0 to 1
+/// @brief state of each linpot, from 0 to 1. updated at 100 Hz from the ADC
 extern volatile float pots[LINPOT_COUNT];
 
-/// @brief inits everything in the state module. required before effects are init'ed
+/// @brief battery divider reading as a fraction of ADC full scale (0 = 0 V, 1 = VREF)
+extern volatile float battLevel;
+
+/// @brief inits everything in the state module and starts the pot ADC.
+/// call after the MX_ inits and before effects are init'ed
 /// @param
 void Init_State(void);
 

@@ -28,7 +28,7 @@
  * 80000 samples = 1.67 s at 48 kHz = 400 KB, which fits the 512 KB AXI SRAM
  * with room for the stack and the other buffers. Raise it if you move other
  * data out of AXI SRAM. */
-#define DE_LEN 80000u //(int)(SAMPLE_SPEED * 0.75) //750ms
+#define DE_LEN 80000u
 #define DE_MAX_SUSTAIN   0.9f                        /* feedback at sustain = 1    */
 #define DE_MIN_SAMPLES   960.0f                      /* 20 ms                      */
 #define DE_MAX_SAMPLES   ((float)(DE_LEN - 8u))      /* margin for interpolation   */
