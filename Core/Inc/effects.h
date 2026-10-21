@@ -18,6 +18,9 @@
 #ifndef RECENCY_DARKEN
 #define RECENCY_DARKEN   1   /* 1 = older repeats get darker than the tone setting */
 #endif
+#ifndef DSP_PASSTHROUGH
+#define DSP_PASSTHROUGH  1   /* TEMP: 1 = skip all DSP, copy raw input words to both outputs */
+#endif
 
 /* Recency is counted in feedback passes, so real repeats only use a small part
  * of the uint8 range. Darkening reaches its maximum at RECENCY_FULL passes. */

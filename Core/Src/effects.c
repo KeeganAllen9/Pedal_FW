@@ -219,6 +219,16 @@ void Init_Effects(void)
 /* One block: FRAMES samples. Mono in (left slot), stereo out. */
 void dsp_block(const int32_t *in, int32_t *out)
 {
+#if DSP_PASSTHROUGH
+    /* TEMP hardware test: raw SAI words straight through, no conversion,
+     * no inversion, no filtering. Left input slot goes to both outputs. */
+    for (int i = 0; i < FRAMES; i++) {
+        out[i * SLOTS + 0] = in[i * SLOTS];
+        out[i * SLOTS + 1] = in[i * SLOTS];
+    }
+    return;
+#endif
+
     /* ---- block-rate control: snapshot configs, smooth, set up ramps ---- */
     stereo_state_t mode = active_stereo_mode();
     ctrl_t t;

@@ -1,0 +1,23 @@
+{
+ "version": "0.2.0",
+ "configurations": [
+ {
+ "type": "stlinkgdbtarget",
+ "request": "launch",
+ "name": "STM32Cube: STM32 Launch ST-Link GDB Server",
+ "origin": "snippet",
+ "cwd": "${workspaceFolder}",
+ "runEntry": "main",
+ "deviceName": "STM32H753", // Replace with your MCU model
+ "deviceCore": "Cortex-M0+", // Replace with your MCU Core
+ "svdPath": "C:/ST/STM32CubeCLT_1.18.0/STMicroelectronics_CMSIS_SVD/STM32G0B1.svd",
+// Replace with your .svd path and board
+ "imagesAndSymbols": [
+ {
+ "imageFileName": "${workspaceFolder}/STM32G0_GPIOToggle.elf", // Replace this with your path and your_project.elf image
+ "symbolFileName": "${workspaceFolder}/STM32G0_GPIOToggle.elf" // Replace this with your path and your_project.elf symbols
+ }
+ ]
+ }
+ ]
+}

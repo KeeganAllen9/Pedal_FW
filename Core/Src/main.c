@@ -97,6 +97,24 @@ _Static_assert(sizeof(dma_bufs_t) == 1024, "MPU region below assumes exactly 1 K
 /* Must live in DMA-reachable RAM (AXI SRAM here; DMA1/2 cannot reach DTCM). */
 __attribute__((section(".dma_buffer"), aligned(1024))) static dma_bufs_t dma;
 
+/* TEMP codec I2C check. Watch these live in the debugger. */
+#define CODEC_POLL_MS    3000u
+#define CODEC_ID         0x8904u
+volatile int      codecInitState = 1;   /* codec_init() result, 0 = ok, 1 = not run yet */
+volatile uint16_t codecId        = 0;   /* last value read from R0, want 0x8904          */
+volatile uint32_t codecReadOk    = 0;   /* reads that returned 0x8904                    */
+volatile uint32_t codecReadBad   = 0;   /* reads that failed or returned anything else   */
+volatile HAL_StatusTypeDef codecLastStatus = HAL_OK;
+volatile uint32_t codecLastI2cError = 0; /* HAL_I2C_ERROR_*, 0x04 (AF) = NACK, nothing answered */
+volatile uint8_t  i2cScanFound[8];      /* 7-bit addresses that ACKed in the last scan    */
+volatile uint32_t i2cScanCount   = 0;   /* how many answered (can exceed 8)               */
+volatile uint32_t i2cScanRuns    = 0;   /* scans done; runs after every failed ID read    */
+
+/* TEMP: 1 = codec_init stops after the ID check. Keep at 1 until the CPVOUTP/N,
+ * CPCA/CPCB and VMIDC capacitors are fitted; the start-up sequence turns on
+ * the charge pump and VMID, which must not drive into shorts. */
+#define CODEC_ID_ONLY    1
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -113,6 +131,7 @@ static void MX_TIM7_Init(void);
 /* USER CODE BEGIN PFP */
 
 static void Tick(void);
+static HAL_StatusTypeDef codec_read(uint8_t reg, uint16_t *val);
 int codec_init(void);
 int codec_set_line_volume_db(int db);
 #if CONFIG_MPU_DMA
@@ -187,11 +206,12 @@ int main(void)
   if (HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)dma.tx, 2 * HALF) != HAL_OK) 
     return -101;
 
-  int codec_state = codec_init();
-  if (codec_state != 0)
-    return codec_state;
+  /* TEMP: keep running on failure so the codec poll below still happens */
+  codecInitState = codec_init();
 
   HAL_TIM_Base_Start_IT(&htim7);    /* 20 ms Tick */
+
+  uint32_t codecPollT0 = HAL_GetTick() - CODEC_POLL_MS;   /* first read right away */
 
   /* USER CODE END 2 */
 
@@ -202,6 +222,35 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+
+    /* TEMP: read the codec ID register every 3 s. effect LED on = 0x8904 seen */
+    if ((HAL_GetTick() - codecPollT0) >= CODEC_POLL_MS) {
+      codecPollT0 += CODEC_POLL_MS;
+
+      uint16_t id = 0;
+      codecLastStatus = codec_read(WM_R0_ID_RESET, &id);
+      codecLastI2cError = HAL_I2C_GetError(&hi2c1);
+      codecId = id;
+
+      bool ok = (codecLastStatus == HAL_OK) && (id == CODEC_ID);
+      if (ok) codecReadOk++;
+      else    codecReadBad++;
+      HAL_GPIO_WritePin(effect_status_led_GPIO_Port, effect_status_led_Pin, ok ? GPIO_PIN_SET : GPIO_PIN_RESET);
+
+      /* TEMP: if the codec did not answer, try every address on the bus */
+      if (!ok) {
+        uint32_t found = 0;
+        for (uint16_t a = 0x08; a <= 0x77; a++) {       /* skip reserved addresses */
+          if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(a << 1), 1, 2) == HAL_OK) {
+            if (found < sizeof i2cScanFound) i2cScanFound[found] = (uint8_t)a;
+            found++;
+          }
+        }
+        for (uint32_t i = found; i < sizeof i2cScanFound; i++) i2cScanFound[i] = 0;
+        i2cScanCount = found;
+        i2cScanRuns++;
+      }
+    }
   }
   /* USER CODE END 3 */
 }
@@ -228,10 +277,10 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_CSI|RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.CSIState = RCC_CSI_ON;
-  RCC_OscInitStruct.CSICalibrationValue = RCC_CSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.HSIState = RCC_HSI_DIV1;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 1;
@@ -281,7 +330,7 @@ void PeriphCommonClock_Config(void)
   PeriphClkInitStruct.PLL3.PLL3N = 122;
   PeriphClkInitStruct.PLL3.PLL3P = 8;
   PeriphClkInitStruct.PLL3.PLL3Q = 8;
-  PeriphClkInitStruct.PLL3.PLL3R = 8;
+  PeriphClkInitStruct.PLL3.PLL3R = 128;
   PeriphClkInitStruct.PLL3.PLL3RGE = RCC_PLL3VCIRANGE_0;
   PeriphClkInitStruct.PLL3.PLL3VCOSEL = RCC_PLL3VCOWIDE;
   PeriphClkInitStruct.PLL3.PLL3FRACN = 7209;
@@ -431,7 +480,7 @@ static void MX_I2C1_Init(void)
 
   /* USER CODE END I2C1_Init 1 */
   hi2c1.Instance = I2C1;
-  hi2c1.Init.Timing = 0x00000E14;
+  hi2c1.Init.Timing = 0x10707DBC;
   hi2c1.Init.OwnAddress1 = 0;
   hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
   hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
@@ -760,6 +809,9 @@ int codec_init(void)
     if (codec_write(WM_R0_ID_RESET, 0x0000) != HAL_OK) return -1;
     HAL_Delay(5);
     if (codec_read(WM_R0_ID_RESET, &id) != HAL_OK || id != 0x8904) return -2;
+#if CODEC_ID_ONLY
+    return 0;   /* TEMP: hardware not ready for the power-up sequence */
+#endif
 
     /* 2. Clocks. R21 (256 x fs) and R25 (I2S, 24-bit, BCLK/LRCLK inputs)
      *    already match this design at their reset defaults. */
