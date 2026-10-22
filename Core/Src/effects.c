@@ -14,7 +14,7 @@ const float FLOAT_1_0 = 1.0f;
 // every config points at a value from 0 to 1 (a pot or a FLOAT_ constant)
 
 /// @brief scale applied onto the dry -> wet conversion into delay
-const volatile float* configDelayStrength = &FLOAT_0_0;
+const volatile float* configDelayStrength = &FLOAT_1_0;
 
 /// @brief length between delay replaying
 const volatile float* configDelayLength = &FLOAT_0_0;
@@ -25,7 +25,7 @@ const volatile float* configDelaySustain = &FLOAT_0_0;
 const volatile float* configDelayTone = &FLOAT_0_5;
 
 /// @brief level of the repeats added on top of the chorus output
-const volatile float* configDelayMix = &FLOAT_0_0;
+const volatile float* configDelayMix = &FLOAT_0_5;
 
 const volatile float* configChorusModulationScale = &FLOAT_0_0;
 
@@ -36,7 +36,7 @@ const volatile float* configChorusFeedbackStrength = &FLOAT_0_0;
 const volatile float* configChorusFeedbackLength = &FLOAT_0_0;
 
 /// @brief dry -> chorus crossfade, 0.5 = classic chorus
-const volatile float* configChorusMix = &FLOAT_0_0;
+const volatile float* configChorusMix = &FLOAT_0_5;
 
 /// @brief STEREO_PANLEFT / STEREO_PANRIGHT: how far each repeat steps towards the side
 const volatile float* configPanSpeed = &FLOAT_0_5;
@@ -220,8 +220,8 @@ void Init_Effects(void)
 void dsp_block(const int32_t *in, int32_t *out)
 {
 #if DSP_PASSTHROUGH
-    /* TEMP hardware test: raw SAI words straight through, no conversion,
-     * no inversion, no filtering. Left input slot goes to both outputs. */
+    /* raw SAI words straight through: no conversion, inversion or filtering.
+     * Left input slot goes to both outputs. */
     for (int i = 0; i < FRAMES; i++) {
         out[i * SLOTS + 0] = in[i * SLOTS];
         out[i * SLOTS + 1] = in[i * SLOTS];

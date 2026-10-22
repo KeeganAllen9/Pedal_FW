@@ -97,23 +97,13 @@ _Static_assert(sizeof(dma_bufs_t) == 1024, "MPU region below assumes exactly 1 K
 /* Must live in DMA-reachable RAM (AXI SRAM here; DMA1/2 cannot reach DTCM). */
 __attribute__((section(".dma_buffer"), aligned(1024))) static dma_bufs_t dma;
 
-/* TEMP codec I2C check. Watch these live in the debugger. */
-#define CODEC_POLL_MS    3000u
-#define CODEC_ID         0x8904u
-volatile int      codecInitState = 1;   /* codec_init() result, 0 = ok, 1 = not run yet */
-volatile uint16_t codecId        = 0;   /* last value read from R0, want 0x8904          */
-volatile uint32_t codecReadOk    = 0;   /* reads that returned 0x8904                    */
-volatile uint32_t codecReadBad   = 0;   /* reads that failed or returned anything else   */
-volatile HAL_StatusTypeDef codecLastStatus = HAL_OK;
-volatile uint32_t codecLastI2cError = 0; /* HAL_I2C_ERROR_*, 0x04 (AF) = NACK, nothing answered */
-volatile uint8_t  i2cScanFound[8];      /* 7-bit addresses that ACKed in the last scan    */
-volatile uint32_t i2cScanCount   = 0;   /* how many answered (can exceed 8)               */
-volatile uint32_t i2cScanRuns    = 0;   /* scans done; runs after every failed ID read    */
+#define CODEC_RETRY_MS   500u   /* gap between codec_init attempts at start-up */
 
-/* TEMP: 1 = codec_init stops after the ID check. Keep at 1 until the CPVOUTP/N,
- * CPCA/CPCB and VMIDC capacitors are fitted; the start-up sequence turns on
- * the charge pump and VMID, which must not drive into shorts. */
-#define CODEC_ID_ONLY    1
+/* Codec status, for the debugger watch window. */
+volatile bool     codecReady        = false; /* true once codec_init has succeeded       */
+volatile uint32_t codecInitAttempts = 0;     /* codec_init calls so far                  */
+volatile int      codecInitLast     = 1;     /* last codec_init result, 0 = ok, 1 = not run;
+                                                -1 = no ACK, -2 = wrong ID, see codec_init */
 
 /* USER CODE END PV */
 
@@ -203,15 +193,20 @@ int main(void)
 
   if (HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t *)dma.rx, 2 * HALF) != HAL_OK) 
     return -100;
-  if (HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)dma.tx, 2 * HALF) != HAL_OK) 
+  if (HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)dma.tx, 2 * HALF) != HAL_OK)
     return -101;
 
-  /* TEMP: keep running on failure so the codec poll below still happens */
-  codecInitState = codec_init();
+  /* The codec can take 10-20 s after power-up before it answers on I2C, so
+   * keep retrying instead of giving up. Audio stays silent until this passes. */
+  while (1) {
+    codecInitAttempts++;
+    codecInitLast = codec_init();
+    if (codecInitLast == 0) break;
+    HAL_Delay(CODEC_RETRY_MS);
+  }
+  codecReady = true;
 
   HAL_TIM_Base_Start_IT(&htim7);    /* 20 ms Tick */
-
-  uint32_t codecPollT0 = HAL_GetTick() - CODEC_POLL_MS;   /* first read right away */
 
   /* USER CODE END 2 */
 
@@ -222,35 +217,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
-    /* TEMP: read the codec ID register every 3 s. effect LED on = 0x8904 seen */
-    if ((HAL_GetTick() - codecPollT0) >= CODEC_POLL_MS) {
-      codecPollT0 += CODEC_POLL_MS;
-
-      uint16_t id = 0;
-      codecLastStatus = codec_read(WM_R0_ID_RESET, &id);
-      codecLastI2cError = HAL_I2C_GetError(&hi2c1);
-      codecId = id;
-
-      bool ok = (codecLastStatus == HAL_OK) && (id == CODEC_ID);
-      if (ok) codecReadOk++;
-      else    codecReadBad++;
-      HAL_GPIO_WritePin(effect_status_led_GPIO_Port, effect_status_led_Pin, ok ? GPIO_PIN_SET : GPIO_PIN_RESET);
-
-      /* TEMP: if the codec did not answer, try every address on the bus */
-      if (!ok) {
-        uint32_t found = 0;
-        for (uint16_t a = 0x08; a <= 0x77; a++) {       /* skip reserved addresses */
-          if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(a << 1), 1, 2) == HAL_OK) {
-            if (found < sizeof i2cScanFound) i2cScanFound[found] = (uint8_t)a;
-            found++;
-          }
-        }
-        for (uint32_t i = found; i < sizeof i2cScanFound; i++) i2cScanFound[i] = 0;
-        i2cScanCount = found;
-        i2cScanRuns++;
-      }
-    }
   }
   /* USER CODE END 3 */
 }
@@ -809,9 +775,6 @@ int codec_init(void)
     if (codec_write(WM_R0_ID_RESET, 0x0000) != HAL_OK) return -1;
     HAL_Delay(5);
     if (codec_read(WM_R0_ID_RESET, &id) != HAL_OK || id != 0x8904) return -2;
-#if CODEC_ID_ONLY
-    return 0;   /* TEMP: hardware not ready for the power-up sequence */
-#endif
 
     /* 2. Clocks. R21 (256 x fs) and R25 (I2S, 24-bit, BCLK/LRCLK inputs)
      *    already match this design at their reset defaults. */
