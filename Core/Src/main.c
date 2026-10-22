@@ -105,6 +105,45 @@ volatile uint32_t codecInitAttempts = 0;     /* codec_init calls so far         
 volatile int      codecInitLast     = 1;     /* last codec_init result, 0 = ok, 1 = not run;
                                                 -1 = no ACK, -2 = wrong ID, see codec_init */
 
+/* DEBUG: codec registers read back once after codec_init succeeds.
+ * Each entry is {register number (decimal, as in the datasheet), value}. */
+static const uint8_t CODEC_DUMP_REGS[] = {
+    4,  5,                  /* bias, VMID                                   */
+    12, 14, 15, 18,         /* power management 0, 2, 3, 6                  */
+    20, 21, 22,             /* clock rates 0, 1, 2                          */
+    24, 25,                 /* audio interface 0, 1                         */
+    30, 31, 33,             /* DAC digital volume L, R, DAC digital 1 (mute)*/
+    36, 37,                 /* ADC digital volume L, R                      */
+    44, 46,                 /* left input PGA volume, left input select     */
+    57, 58, 59, 60,         /* headphone out L/R, line out L/R volume       */
+    90, 94,                 /* headphone, line out enable / output short     */
+    98,                     /* charge pump 0                                */
+};
+#define CODEC_DUMP_COUNT (sizeof CODEC_DUMP_REGS / sizeof CODEC_DUMP_REGS[0])
+typedef struct { uint8_t reg; uint16_t val; } codec_reg_t;
+volatile codec_reg_t codecDump[CODEC_DUMP_COUNT];   /* refreshed every second */
+volatile uint32_t codecDumpRuns = 0;
+/* values right after codec_init, to compare against the live dump above */
+volatile uint16_t codecDumpFirst12 = 0;   /* power mgmt 0, bit 1 = INL_ENA set by codec_init    */
+volatile uint16_t codecDumpFirst22 = 0;   /* clock rates 2, bit 2 = CLK_SYS_ENA set by codec_init */
+volatile uint16_t codecDumpFirst33 = 0;   /* DAC digital 1, written 0 by codec_init (unmute)    */
+volatile uint16_t codecDumpFirst94 = 0;   /* line out enables, set by the start-up sequence     */
+
+/* DEBUG: where start-up got to, and what the audio interface reported.
+ * startupStage: 1 Init_State, 2 Init_Effects, 3 effects done, 4 starting SAI,
+ * 5 SAI started / codec_init retrying, 6 codec ready, 7 main loop.
+ * Watch rxDmaRemaining / txDmaRemaining: if they never change, DMA is not moving. */
+volatile uint32_t startupStage       = 0;
+volatile HAL_StatusTypeDef saiRxStartStatus = HAL_OK;
+volatile HAL_StatusTypeDef saiTxStartStatus = HAL_OK;
+volatile uint32_t saiErrorCount      = 0;
+volatile uint32_t saiErrorCodeA      = 0;   /* HAL_SAI_ERROR_* bits, block A (TX)  */
+volatile uint32_t saiErrorCodeB      = 0;   /* HAL_SAI_ERROR_* bits, block B (RX)  */
+volatile uint32_t errorHandlerCaller = 0;   /* nonzero = Error_Handler ran, address of the caller */
+volatile uint32_t rxDmaRemaining     = 0;
+volatile uint32_t txDmaRemaining     = 0;
+volatile uint32_t audioRestarts      = 0;   /* times the watchdog had to restart SAI */
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -132,6 +171,91 @@ static void mpu_dma_noncacheable(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+/* Start audio: the synchronous slave (RX) before the master (TX), which
+ * generates BCLK/LRCLK for both. */
+static void audio_start(void)
+{
+    saiRxStartStatus = HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t *)dma.rx, 2 * HALF);
+
+    /* RX takes its frame sync internally from TX. If RX starts part-way into
+     * TX's first frame it flags an early/late frame sync, and HAL's IRQ
+     * handler reacts by aborting the DMA, which silences audio for good.
+     * The hardware re-aligns on the next frame on its own, so these two
+     * interrupts are switched off; over/underrun reporting stays on. */
+    __HAL_SAI_DISABLE_IT(&hsai_BlockB1, SAI_IT_AFSDET | SAI_IT_LFSDET);
+
+    saiTxStartStatus = HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)dma.tx, 2 * HALF);
+}
+
+/* If either SAI block has stopped (HAL aborted it after an error), restart
+ * both from clean buffers. Call regularly from the main loop. */
+static void audio_watchdog(void)
+{
+    if (hsai_BlockA1.State == HAL_SAI_STATE_BUSY_TX &&
+        hsai_BlockB1.State == HAL_SAI_STATE_BUSY_RX) return;
+
+    HAL_SAI_DMAStop(&hsai_BlockA1);
+    HAL_SAI_DMAStop(&hsai_BlockB1);
+    memset(&dma, 0, sizeof dma);
+    audio_start();
+    audioRestarts++;
+}
+
+/* DEBUG: DMA items left before the buffer wraps. Changing = DMA is moving. */
+static void update_dma_debug(void)
+{
+    rxDmaRemaining = ((DMA_Stream_TypeDef *)hdma_sai1_b.Instance)->NDTR;
+    txDmaRemaining = ((DMA_Stream_TypeDef *)hdma_sai1_a.Instance)->NDTR;
+}
+
+/* DEBUG: record the start-up stage and show it in binary on the
+ * stereo (bit 0), effect (bit 1) and pedal (bit 2) status LEDs */
+static void set_stage(uint32_t n)
+{
+    startupStage = n;
+    HAL_GPIO_WritePin(stereo_status_led_GPIO_Port, stereo_status_led_Pin, (n & 1u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(effect_status_led_GPIO_Port, effect_status_led_Pin, (n & 2u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(pedal_status_led_GPIO_Port,  pedal_status_led_Pin,  (n & 4u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+void Debug_Fault_Blink(GPIO_TypeDef *port, uint16_t pin)
+{
+    __disable_irq();
+    /* the LED pins may not be set up yet if this runs during the MX_ inits */
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
+    GPIO_InitTypeDef g = {0};
+    g.Pin   = pin;
+    g.Mode  = GPIO_MODE_OUTPUT_PP;
+    g.Pull  = GPIO_NOPULL;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(port, &g);
+    while (1) {
+        HAL_GPIO_TogglePin(port, pin);
+        for (volatile uint32_t i = 0; i < 2000000u; i++) {}   /* busy wait, interrupts are off */
+    }
+}
+
+/* DEBUG: read every register in CODEC_DUMP_REGS into codecDump[] */
+static void codec_dump(void)
+{
+    for (uint32_t i = 0; i < CODEC_DUMP_COUNT; i++) {
+        uint16_t v = 0xFFFF;                          /* 0xFFFF = read failed */
+        codec_read(CODEC_DUMP_REGS[i], &v);
+        codecDump[i].reg = CODEC_DUMP_REGS[i];
+        codecDump[i].val = v;
+    }
+    codecDumpRuns++;
+}
+
+/* DEBUG: value of one register from the last dump, 0xFFFF if not in the list */
+static uint16_t codec_dump_value(uint8_t reg)
+{
+    for (uint32_t i = 0; i < CODEC_DUMP_COUNT; i++) {
+        if (codecDump[i].reg == reg) return codecDump[i].val;
+    }
+    return 0xFFFF;
+}
 /* USER CODE END 0 */
 
 /**
@@ -177,8 +301,11 @@ int main(void)
   MX_TIM7_Init();
   /* USER CODE BEGIN 2 */
 
+  set_stage(1);
   Init_State();
+  set_stage(2);
   Init_Effects();
+  set_stage(3);
 
   /* Start the audio clocks first, then configure the codec. Start the
   * synchronous slave (RX) before the master (TX), which generates BCLK/LRCLK. */
@@ -191,22 +318,33 @@ int main(void)
     * denormal arithmetic. FPSCR bit 24 = FZ. */
   __set_FPSCR(__get_FPSCR() | (1u << 24));
 
-  if (HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t *)dma.rx, 2 * HALF) != HAL_OK) 
-    return -100;
-  if (HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)dma.tx, 2 * HALF) != HAL_OK)
-    return -101;
+  set_stage(4);
+  audio_start();
+  set_stage(5);
 
   /* The codec can take 10-20 s after power-up before it answers on I2C, so
    * keep retrying instead of giving up. Audio stays silent until this passes. */
   while (1) {
     codecInitAttempts++;
+    audio_watchdog();
+    update_dma_debug();
     codecInitLast = codec_init();
     if (codecInitLast == 0) break;
     HAL_Delay(CODEC_RETRY_MS);
   }
   codecReady = true;
+  set_stage(6);
+
+  /* DEBUG: snapshot the codec registers right after init */
+  codec_dump();
+  codecDumpFirst12 = codec_dump_value(12);
+  codecDumpFirst22 = codec_dump_value(22);
+  codecDumpFirst33 = codec_dump_value(33);
+  codecDumpFirst94 = codec_dump_value(94);
+  uint32_t dumpT0 = HAL_GetTick();
 
   HAL_TIM_Base_Start_IT(&htim7);    /* 20 ms Tick */
+  set_stage(7);
 
   /* USER CODE END 2 */
 
@@ -217,6 +355,15 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    audio_watchdog();
+    update_dma_debug();
+
+    /* DEBUG: re-read the codec registers every second; if they fall back to
+     * reset values after start-up, the codec is being reset (power/brownout) */
+    if ((HAL_GetTick() - dumpT0) >= 1000u) {
+      dumpT0 += 1000u;
+      codec_dump();
+    }
   }
   /* USER CODE END 3 */
 }
@@ -243,10 +390,10 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_HSE;
-  RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.HSIState = RCC_HSI_DIV1;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_CSI|RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
+  RCC_OscInitStruct.CSIState = RCC_CSI_ON;
+  RCC_OscInitStruct.CSICalibrationValue = RCC_CSICALIBRATION_DEFAULT;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 1;
@@ -446,7 +593,7 @@ static void MX_I2C1_Init(void)
 
   /* USER CODE END I2C1_Init 1 */
   hi2c1.Instance = I2C1;
-  hi2c1.Init.Timing = 0x10707DBC;
+  hi2c1.Init.Timing = 0x00008BFF;
   hi2c1.Init.OwnAddress1 = 0;
   hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
   hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
@@ -500,12 +647,12 @@ static void MX_SAI1_Init(void)
   hsai_BlockA1.Init.NoDivider = SAI_MASTERDIVIDER_ENABLE;
   hsai_BlockA1.Init.MckOverSampling = SAI_MCK_OVERSAMPLING_DISABLE;
   hsai_BlockA1.Init.FIFOThreshold = SAI_FIFOTHRESHOLD_EMPTY;
-  hsai_BlockA1.Init.AudioFrequency = SAI_AUDIO_FREQUENCY_192K;
+  hsai_BlockA1.Init.AudioFrequency = SAI_AUDIO_FREQUENCY_48K;
   hsai_BlockA1.Init.SynchroExt = SAI_SYNCEXT_DISABLE;
   hsai_BlockA1.Init.MonoStereoMode = SAI_STEREOMODE;
   hsai_BlockA1.Init.CompandingMode = SAI_NOCOMPANDING;
   hsai_BlockA1.Init.TriState = SAI_OUTPUT_NOTRELEASED;
-  if (HAL_SAI_InitProtocol(&hsai_BlockA1, SAI_I2S_STANDARD, SAI_PROTOCOL_DATASIZE_16BIT, 2) != HAL_OK)
+  if (HAL_SAI_InitProtocol(&hsai_BlockA1, SAI_I2S_STANDARD, SAI_PROTOCOL_DATASIZE_24BIT, 2) != HAL_OK)
   {
     Error_Handler();
   }
@@ -855,6 +1002,15 @@ void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef *hsai)
     }
 }
 
+/* DEBUG: HAL calls this on SAI errors (frame sync, clock config, over/underrun).
+ * For frame and clock errors HAL also aborts the DMA, which stops all audio. */
+void HAL_SAI_ErrorCallback(SAI_HandleTypeDef *hsai)
+{
+    saiErrorCount++;
+    if (hsai == &hsai_BlockA1) saiErrorCodeA |= hsai->ErrorCode;
+    if (hsai == &hsai_BlockB1) saiErrorCodeB |= hsai->ErrorCode;
+}
+
 void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef *hsai)
 {
     if (hsai == &hsai_BlockB1) {
@@ -903,6 +1059,8 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+  errorHandlerCaller = (uint32_t)__builtin_return_address(0);   /* DEBUG: look up in the .map / disassembly */
+  Debug_Fault_Blink(batt_led_red_GPIO_Port, batt_led_red_Pin);   /* DEBUG: never returns */
   __disable_irq();
   while (1)
   {

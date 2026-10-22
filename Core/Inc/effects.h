@@ -21,6 +21,10 @@
 #ifndef DSP_PASSTHROUGH
 #define DSP_PASSTHROUGH  1   /* 1 = skip all DSP, copy raw input words to both outputs */
 #endif
+#ifndef DSP_TEST_TONE
+#define DSP_TEST_TONE    1   /* 1 = ignore the input, play a 1 kHz -12 dBFS sine on both outputs.
+                                takes priority over DSP_PASSTHROUGH */
+#endif
 
 /* Recency is counted in feedback passes, so real repeats only use a small part
  * of the uint8 range. Darkening reaches its maximum at RECENCY_FULL passes. */

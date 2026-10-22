@@ -53,6 +53,8 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
+/// @brief DEBUG: blink one LED forever with interrupts off. Works even before MX_GPIO_Init
+void Debug_Fault_Blink(GPIO_TypeDef *port, uint16_t pin);
 
 /* USER CODE END EFP */
 
