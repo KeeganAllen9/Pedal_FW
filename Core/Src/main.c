@@ -70,6 +70,14 @@ extern SAI_HandleTypeDef hsai_BlockB1;   /* RX, sync slave  */
 #define WM_R108_WSEQ0    0x6Cu  /* bit8 WSEQ_ENA                                    */
 #define WM_R111_WSEQ3    0x6Fu  /* bit8 WSEQ_START, bits5:0 start index             */
 #define WM_R112_WSEQ4    0x70u  /* bit0 WSEQ_BUSY (readable while sequencer runs)   */
+/* Line output path. VERIFY bit positions against the WM8904 datasheet. */
+#define WM_R4_BIAS0      0x04u  /* bit0 BIAS_ENA                                    */
+#define WM_R5_VMID0      0x05u  /* bit6 VMID_BUF_ENA, bits2:1 VMID_RES (01 normal,
+                                   11 fast start), bit0 VMID_ENA                   */
+#define WM_R15_PWR3      0x0Fu  /* bit1 LINEOUTL_PGA_ENA, bit0 LINEOUTR_PGA_ENA     */
+#define WM_R94_LINEOUT0  0x5Eu  /* L: bit7 RMV_SHORT, bit6 ENA_OUTP, bit5 ENA_DLY,
+                                   bit4 ENA; R: same in bits 3..0 (layout as R90)  */
+#define WM_R98_CP0       0x62u  /* bit0 CP_ENA                                      */
 
 /* USER CODE END PM */
 
@@ -99,11 +107,32 @@ __attribute__((section(".dma_buffer"), aligned(1024))) static dma_bufs_t dma;
 
 #define CODEC_RETRY_MS   500u   /* gap between codec_init attempts at start-up */
 
+/* TEMP switches while bringing the codec back up:
+ * CODEC_ID_ONLY  1 = codec_init only does the reset + ID check over I2C, no power-up
+ * CODEC_REG_DUMP 1 = read the codec registers into codecDump[] after init and every second */
+#define CODEC_ID_ONLY    0
+#define CODEC_REG_DUMP   0
+/* TEMP: 1 = codec_init turns on bias + VMID itself (analog_bias_enable) */
+#define CODEC_VMID_ENABLE 1
+/* TEMP: 1 = before codec_init, read the codec ID I2C_STRESS_READS times with
+ * the SAI clocks off, then again with them running, and count failures */
+#define I2C_STRESS_TEST  1
+#define I2C_STRESS_READS 200u
+
 /* Codec status, for the debugger watch window. */
 volatile bool     codecReady        = false; /* true once codec_init has succeeded       */
 volatile uint32_t codecInitAttempts = 0;     /* codec_init calls so far                  */
 volatile int      codecInitLast     = 1;     /* last codec_init result, 0 = ok, 1 = not run;
                                                 -1 = no ACK, -2 = wrong ID, see codec_init */
+/* DEBUG: results of the first few codec_init attempts, in order. [0] is the
+ * one that matters: later attempts fail at -1 if the codec dropped off the bus. */
+#define CODEC_HISTORY_LEN 8
+volatile int8_t   codecInitHistory[CODEC_HISTORY_LEN];
+/* DEBUG: last line_outputs_enable() result. 0 ok, 1 not run; failing step:
+ * -1 clocks (R22), -2 charge pump on (R98), -3 DACs on (R18), -4 line out PGAs (R15),
+ * -5 output ENA, -6 ENA_DLY, -7 ENA_OUTP, -8 RMV_SHORT (all R94) */
+volatile int      lineOutEnableResult = 1;
+volatile uint32_t lineOutI2cError     = 0;   /* HAL_I2C_ERROR_* of the failing transfer */
 
 /* DEBUG: codec registers read back once after codec_init succeeds.
  * Each entry is {register number (decimal, as in the datasheet), value}. */
@@ -123,6 +152,17 @@ static const uint8_t CODEC_DUMP_REGS[] = {
 typedef struct { uint8_t reg; uint16_t val; } codec_reg_t;
 volatile codec_reg_t codecDump[CODEC_DUMP_COUNT];   /* refreshed every second */
 volatile uint32_t codecDumpRuns = 0;
+volatile uint32_t codecDumpLastFails = 0;   /* failed reads in the last dump, of CODEC_DUMP_COUNT */
+volatile uint32_t codecDumpBadRuns   = 0;   /* dumps with at least one failed read            */
+/* DEBUG: everything the LEFT line output needs, checked after every dump.
+ * 0 = all good. Otherwise each set bit is one thing that is off:
+ *   0x001 SYSCLK/DSP clock off (R22)     0x002 VMID off (R5)
+ *   0x004 bias off (R4)                  0x008 charge pump off (R98)
+ *   0x010 left DAC off (R18)             0x020 left line out PGA off (R15)
+ *   0x040 left output stage not fully on (R94)
+ *   0x080 left line out muted (R59)      0x100 DAC muted (R33)
+ *   0x200 a register read failed */
+volatile uint32_t lineOutLeftFaults = 0xFFFF;
 /* values right after codec_init, to compare against the live dump above */
 volatile uint16_t codecDumpFirst12 = 0;   /* power mgmt 0, bit 1 = INL_ENA set by codec_init    */
 volatile uint16_t codecDumpFirst22 = 0;   /* clock rates 2, bit 2 = CLK_SYS_ENA set by codec_init */
@@ -143,6 +183,21 @@ volatile uint32_t errorHandlerCaller = 0;   /* nonzero = Error_Handler ran, addr
 volatile uint32_t rxDmaRemaining     = 0;
 volatile uint32_t txDmaRemaining     = 0;
 volatile uint32_t audioRestarts      = 0;   /* times the watchdog had to restart SAI */
+volatile uint32_t i2cRecoveries      = 0;   /* bus recoveries run (one per failed codec_init) */
+volatile uint32_t i2cSdaStuckCount   = 0;   /* recoveries that found SDA held low by the codec */
+
+/* DEBUG: I2C stress test results, one set with SAI clocks off, one with them on */
+typedef struct {
+    uint32_t reads;       /* attempts made                                   */
+    uint32_t ok;          /* returned 0x8904                                 */
+    uint32_t noAck;       /* HAL error with I2C error 0x04 (NACK)            */
+    uint32_t otherErr;    /* any other HAL error / timeout                   */
+    uint32_t wrongId;     /* read completed but value was not 0x8904         */
+    uint16_t lastWrongId; /* most recent wrong value: bit flips of 0x8904 = noise */
+    uint32_t lastI2cErr;  /* most recent HAL_I2C_ERROR_* bits                */
+} i2c_stress_t;
+volatile i2c_stress_t i2cStressNoSai;
+volatile i2c_stress_t i2cStressWithSai;
 
 /* USER CODE END PV */
 
@@ -171,6 +226,58 @@ static void mpu_dma_noncacheable(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+/* I2C noise filters. The digital filter ignores any pulse shorter than
+ * 15 I2C kernel clocks (15 x 250 ns = 3.75 us with the 4 MHz CSI clock), which
+ * removes coupled spikes from the SAI clocks while leaving the 50 us SCL
+ * half-periods at 10 kHz untouched. Lower it if the I2C clock is raised
+ * (keep it well under half an SCL period). */
+#define I2C_DIGITAL_FILTER  15u
+
+static void i2c_apply_filters(void)
+{
+    HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE);
+    HAL_I2CEx_ConfigDigitalFilter(&hi2c1, I2C_DIGITAL_FILTER);
+}
+
+/* Bus recovery. If the codec lost track of the clock it may be holding SDA
+ * low mid-byte. Take the pins back as plain GPIO, clock SCL until SDA is
+ * released (at most 9 pulses), send a STOP, then re-initialise I2C1. */
+static void i2c_bus_recover(void)
+{
+    i2cRecoveries++;
+    HAL_I2C_DeInit(&hi2c1);
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitTypeDef g = {0};
+    g.Pin   = GPIO_PIN_6 | GPIO_PIN_7;           /* PB6 SCL, PB7 SDA */
+    g.Mode  = GPIO_MODE_OUTPUT_OD;
+    g.Pull  = GPIO_NOPULL;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6 | GPIO_PIN_7, GPIO_PIN_SET);
+    HAL_GPIO_Init(GPIOB, &g);
+    HAL_Delay(1);
+
+    if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_RESET) i2cSdaStuckCount++;
+
+    for (int i = 0; i < 9 && HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_RESET; i++) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET);
+        HAL_Delay(1);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET);
+        HAL_Delay(1);
+    }
+
+    /* STOP: SDA low -> high while SCL is high */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
+    HAL_Delay(1);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET);
+    HAL_Delay(1);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
+    HAL_Delay(1);
+
+    HAL_I2C_Init(&hi2c1);        /* MspInit puts the pins back on I2C1 */
+    i2c_apply_filters();
+}
+
 /* Start audio: the synchronous slave (RX) before the master (TX), which
  * generates BCLK/LRCLK for both. */
 static void audio_start(void)
@@ -189,6 +296,29 @@ static void audio_start(void)
 
 /* If either SAI block has stopped (HAL aborted it after an error), restart
  * both from clean buffers. Call regularly from the main loop. */
+static void audio_watchdog(void);
+
+/* DEBUG: read the codec ID repeatedly and sort the outcomes. Recovers the
+ * bus after every failure so one bad transfer does not spoil the rest. */
+static void i2c_stress(volatile i2c_stress_t *s)
+{
+    for (uint32_t n = 0; n < I2C_STRESS_READS; n++) {
+        uint16_t id = 0;
+        HAL_StatusTypeDef st = codec_read(WM_R0_ID_RESET, &id);
+        s->reads++;
+        if (st == HAL_OK) {
+            if (id == 0x8904u) s->ok++;
+            else { s->wrongId++; s->lastWrongId = id; }
+        } else {
+            uint32_t e = HAL_I2C_GetError(&hi2c1);
+            s->lastI2cErr = e;
+            if (e & HAL_I2C_ERROR_AF) s->noAck++;
+            else                      s->otherErr++;
+            i2c_bus_recover();
+        }
+    }
+}
+
 static void audio_watchdog(void)
 {
     if (hsai_BlockA1.State == HAL_SAI_STATE_BUSY_TX &&
@@ -236,16 +366,55 @@ void Debug_Fault_Blink(GPIO_TypeDef *port, uint16_t pin)
     }
 }
 
-/* DEBUG: read every register in CODEC_DUMP_REGS into codecDump[] */
-static void codec_dump(void)
+static uint16_t codec_dump_value(uint8_t reg);
+
+/* DEBUG: fill lineOutLeftFaults from the latest dump */
+static void check_left_output(void)
 {
+    uint16_t r4 = codec_dump_value(4),   r5 = codec_dump_value(5);
+    uint16_t r15 = codec_dump_value(15), r18 = codec_dump_value(18);
+    uint16_t r22 = codec_dump_value(22), r33 = codec_dump_value(33);
+    uint16_t r59 = codec_dump_value(59), r94 = codec_dump_value(94);
+    uint16_t r98 = codec_dump_value(98);
+    uint32_t f = 0;
+
+    if (r4 == 0xFFFF || r5 == 0xFFFF || r15 == 0xFFFF || r18 == 0xFFFF || r22 == 0xFFFF ||
+        r33 == 0xFFFF || r59 == 0xFFFF || r94 == 0xFFFF || r98 == 0xFFFF) {
+        lineOutLeftFaults = 0x200;   /* can't judge the rest from failed reads */
+        return;
+    }
+    if ((r22 & 0x0006u) != 0x0006u) f |= 0x001;
+    if (!(r5  & 0x0001u))           f |= 0x002;
+    if (!(r4  & 0x0001u))           f |= 0x004;
+    if (!(r98 & 0x0001u))           f |= 0x008;
+    if (!(r18 & 0x0008u))           f |= 0x010;
+    if (!(r15 & 0x0002u))           f |= 0x020;
+    if ((r94 & 0x00F0u) != 0x00F0u) f |= 0x040;
+    if (r59 & 0x0100u)              f |= 0x080;
+    if (r33 & 0x0008u)              f |= 0x100;
+    lineOutLeftFaults = f;
+}
+
+/* DEBUG: read every register in CODEC_DUMP_REGS into codecDump[] */
+__attribute__((unused)) static void codec_dump(void)
+{
+    uint32_t fails = 0;
     for (uint32_t i = 0; i < CODEC_DUMP_COUNT; i++) {
         uint16_t v = 0xFFFF;                          /* 0xFFFF = read failed */
-        codec_read(CODEC_DUMP_REGS[i], &v);
+        if (codec_read(CODEC_DUMP_REGS[i], &v) != HAL_OK) {
+            v = 0xFFFF;
+            fails++;
+        }
         codecDump[i].reg = CODEC_DUMP_REGS[i];
         codecDump[i].val = v;
     }
     codecDumpRuns++;
+    codecDumpLastFails = fails;
+    if (fails) {
+        codecDumpBadRuns++;
+        i2c_bus_recover();   /* if the next dump reads fine, the bus was just stuck */
+    }
+    check_left_output();
 }
 
 /* DEBUG: value of one register from the last dump, 0xFFFF if not in the list */
@@ -318,9 +487,16 @@ int main(void)
     * denormal arithmetic. FPSCR bit 24 = FZ. */
   __set_FPSCR(__get_FPSCR() | (1u << 24));
 
+#if I2C_STRESS_TEST
+  i2c_stress(&i2cStressNoSai);       /* SAI clocks off */
+#endif
   set_stage(4);
   audio_start();
   set_stage(5);
+#if I2C_STRESS_TEST
+  HAL_Delay(10);
+  i2c_stress(&i2cStressWithSai);     /* SAI clocks running */
+#endif
 
   /* The codec can take 10-20 s after power-up before it answers on I2C, so
    * keep retrying instead of giving up. Audio stays silent until this passes. */
@@ -328,13 +504,21 @@ int main(void)
     codecInitAttempts++;
     audio_watchdog();
     update_dma_debug();
+    if (codecInitAttempts > 1) i2c_bus_recover();   /* free the bus after a failed attempt */
     codecInitLast = codec_init();
+    if (codecInitAttempts <= CODEC_HISTORY_LEN) {               /* DEBUG */
+      codecInitHistory[codecInitAttempts - 1] = (int8_t)codecInitLast;
+    }
     if (codecInitLast == 0) break;
+#if CODEC_REG_DUMP
+    codec_dump();        /* DEBUG: register state right after the failed attempt */
+#endif
     HAL_Delay(CODEC_RETRY_MS);
   }
   codecReady = true;
   set_stage(6);
 
+#if CODEC_REG_DUMP
   /* DEBUG: snapshot the codec registers right after init */
   codec_dump();
   codecDumpFirst12 = codec_dump_value(12);
@@ -342,6 +526,7 @@ int main(void)
   codecDumpFirst33 = codec_dump_value(33);
   codecDumpFirst94 = codec_dump_value(94);
   uint32_t dumpT0 = HAL_GetTick();
+#endif
 
   HAL_TIM_Base_Start_IT(&htim7);    /* 20 ms Tick */
   set_stage(7);
@@ -358,12 +543,14 @@ int main(void)
     audio_watchdog();
     update_dma_debug();
 
+#if CODEC_REG_DUMP
     /* DEBUG: re-read the codec registers every second; if they fall back to
      * reset values after start-up, the codec is being reset (power/brownout) */
     if ((HAL_GetTick() - dumpT0) >= 1000u) {
       dumpT0 += 1000u;
       codec_dump();
     }
+#endif
   }
   /* USER CODE END 3 */
 }
@@ -620,7 +807,7 @@ static void MX_I2C1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN I2C1_Init 2 */
-
+  i2c_apply_filters();
   /* USER CODE END I2C1_Init 2 */
 
 }
@@ -905,6 +1092,43 @@ int codec_set_line_volume_db(int db)
 /* Headphone half of the datasheet shutdown sequence (Table 89, steps 26-27):
  * remove the output shorts' drive first, then disable the stages. The
  * outputs end up shorted to AGND, so the unused pins can float safely. */
+/* Line outputs, enabled explicitly instead of trusting the start-up
+ * sequence. Order follows the datasheet output enable: clocks, charge pump,
+ * DACs and output PGAs first, then the output stage in four steps, removing
+ * the output short last so there is no pop. Every step only sets bits, so
+ * running it after the sequence already did the work is harmless. */
+/* Bias and VMID (the analog mid-rail reference, decoupled on VMIDC). The
+ * start-up sequence was meant to do this but VMIDC stayed at ~0 V. Bias
+ * first, then VMID with the fast-start divider to charge the VMIDC cap,
+ * then drop to the normal divider. VERIFY bits against the datasheet. */
+__attribute__((unused)) static int analog_bias_enable(void)
+{
+    if (codec_update(WM_R4_BIAS0, 0x0001u, 0x0001u) != HAL_OK) return -1;   /* BIAS_ENA                 */
+    HAL_Delay(1);
+    if (codec_update(WM_R5_VMID0, 0x0047u, 0x0047u) != HAL_OK) return -2;   /* BUF_ENA, RES=11, ENA     */
+    HAL_Delay(50);                                                           /* charge VMIDC             */
+    if (codec_update(WM_R5_VMID0, 0x0006u, 0x0002u) != HAL_OK) return -3;   /* RES=01 normal            */
+    return 0;
+}
+
+static int line_outputs_enable(void)
+{
+    if (codec_update(WM_R22_CLK2, 0x0006u, 0x0006u) != HAL_OK) return -1;   /* CLK_SYS_ENA, CLK_DSP_ENA */
+    if (codec_update(WM_R98_CP0,  0x0001u, 0x0001u) != HAL_OK) return -2;   /* CP_ENA                   */
+    HAL_Delay(5);                                                            /* charge pump start-up     */
+    if (codec_update(WM_R18_PWR6, 0x000Cu, 0x000Cu) != HAL_OK) return -3;   /* DACL_ENA, DACR_ENA       */
+    if (codec_update(WM_R15_PWR3, 0x0003u, 0x0003u) != HAL_OK) return -4;   /* LINEOUTL/R_PGA_ENA       */
+
+    if (codec_update(WM_R94_LINEOUT0, 0x0011u, 0x0011u) != HAL_OK) return -5;   /* ENA        */
+    HAL_Delay(1);
+    if (codec_update(WM_R94_LINEOUT0, 0x0022u, 0x0022u) != HAL_OK) return -6;   /* ENA_DLY    */
+    HAL_Delay(1);
+    if (codec_update(WM_R94_LINEOUT0, 0x0044u, 0x0044u) != HAL_OK) return -7;   /* ENA_OUTP   */
+    HAL_Delay(1);
+    if (codec_update(WM_R94_LINEOUT0, 0x0088u, 0x0088u) != HAL_OK) return -8;   /* RMV_SHORT  */
+    return 0;
+}
+
 static int hp_outputs_disable(void)
 {
     if (codec_write(WM_R90_HP0, 0x0077) != HAL_OK) return -1;   /* HPL/R_RMV_SHORT = 0  */
@@ -922,6 +1146,9 @@ int codec_init(void)
     if (codec_write(WM_R0_ID_RESET, 0x0000) != HAL_OK) return -1;
     HAL_Delay(5);
     if (codec_read(WM_R0_ID_RESET, &id) != HAL_OK || id != 0x8904) return -2;
+#if CODEC_ID_ONLY
+    return 0;   /* TEMP: I2C link check only, skip the power-up */
+#endif
 
     /* 2. Clocks. R21 (256 x fs) and R25 (I2S, 24-bit, BCLK/LRCLK inputs)
      *    already match this design at their reset defaults. */
@@ -938,6 +1165,11 @@ int codec_init(void)
     if (codec_write(WM_R33_DAC1, 0x0000) != HAL_OK) return -8;              /* unmute DACs  */
 
     if (hp_outputs_disable() != 0) return -9;
+#if CODEC_VMID_ENABLE
+    if (analog_bias_enable() != 0) return -16;
+#endif
+    lineOutEnableResult = line_outputs_enable();
+    if (lineOutEnableResult != 0) { lineOutI2cError = HAL_I2C_GetError(&hi2c1); return -15; }
 
     /* 4. Input path: mono guitar on IN1L, single-ended, left channel only.
      *    R46 reset value is already 0x0004 (select IN1L, single-ended); it is
