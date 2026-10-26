@@ -2,7 +2,6 @@
 #define EFFECTS_H
 
 #include <stdint.h>
-#include "main.h"   /* DWT / CoreDebug for the profiler macros */
 
 #define SAMPLE_SPEED    48000.0f
 #define FRAMES   32                 /* sample frames per half-buffer            */
@@ -18,12 +17,8 @@
 #ifndef RECENCY_DARKEN
 #define RECENCY_DARKEN   1   /* 1 = older repeats get darker than the tone setting */
 #endif
-#ifndef DSP_PASSTHROUGH
-#define DSP_PASSTHROUGH  1   /* 1 = skip all DSP, copy raw input words to both outputs */
-#endif
 #ifndef DSP_TEST_TONE
-#define DSP_TEST_TONE    1   /* 1 = ignore the input, play a 1 kHz -12 dBFS sine on both outputs.
-                                takes priority over DSP_PASSTHROUGH */
+#define DSP_TEST_TONE    1   /* 1 = ignore the input, play a 1 kHz -12 dBFS sine on both outputs */
 #endif
 
 /* Recency is counted in feedback passes, so real repeats only use a small part
@@ -65,18 +60,5 @@ void Init_Effects(void);
 
 /// @brief processes one block: FRAMES samples. mono in (left slot), stereo out
 void dsp_block(const int32_t *in, int32_t *out);
-
-/* ------------------------------------------------------------------------ */
-/* Cycle counter (block time = pedal_cycles_last, worst case = ..._max)      */
-/* Budget per block = FRAMES x (CPU_Hz / 48000), e.g. 32 x 6250 = 200000 at  */
-/* 300 MHz. Divide the measured cycles by FRAMES for the per-sample cost.    */
-/* ------------------------------------------------------------------------ */
-extern volatile uint32_t pedal_cycles_last;
-extern volatile uint32_t pedal_cycles_max;
-
-#define PROF_BEGIN()  uint32_t prof_t0 = DWT->CYCCNT
-#define PROF_END()    do { uint32_t c_ = DWT->CYCCNT - prof_t0;            \
-                           pedal_cycles_last = c_;                          \
-                           if (c_ > pedal_cycles_max) pedal_cycles_max = c_; } while (0)
 
 #endif

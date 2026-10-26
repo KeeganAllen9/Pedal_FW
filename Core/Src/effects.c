@@ -49,9 +49,6 @@ __attribute__((section(".delay_ram"), aligned(32))) static uint8_t dly_age[DE_LE
 static float chL[CH_LEN];
 static float chR[CH_LEN];
 
-volatile uint32_t pedal_cycles_last;
-volatile uint32_t pedal_cycles_max;
-
 /* ------------------------------------------------------------------------ */
 /* DSP state                                                                */
 /* ------------------------------------------------------------------------ */
@@ -183,14 +180,6 @@ static inline float dl_read(uint32_t w, float d, float *age_out)
     return dly[i0] + fr * (dly[i1] - dly[i0]);
 }
 
-static void prof_init(void)
-{
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->LAR = 0xC5ACCE55u;                 /* Cortex-M7 needs the DWT unlocked */
-    DWT->CYCCNT = 0;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-}
-
 void Init_Effects(void)
 {
     memset(chL, 0, sizeof chL);
@@ -210,14 +199,28 @@ void Init_Effects(void)
     st.r_xf.v   = st.s.xf;
     st.r_cl.v   = st.s.chc;
     st.r_cr.v   = st.s.chc;
-
-    pedal_cycles_last = 0;
-    pedal_cycles_max  = 0;
-    prof_init();
 }
 
-/* The effects chain: FRAMES samples. Mono in (left slot), stereo out. */
-__attribute__((unused)) static void dsp_effects(const int32_t *in, int32_t *out)
+#if DSP_TEST_TONE
+#define TONE_HZ          1000.0f
+#define TONE_LEVEL       0.25f        /* -12 dBFS */
+
+/* sine on both outputs, ignores the input */
+void dsp_block(const int32_t *in, int32_t *out)
+{
+    static float phase;
+    (void)in;
+    for (int i = 0; i < FRAMES; i++) {
+        int32_t s = f_to_s24(TONE_LEVEL * sinf(2.0f * PI_F * phase));
+        phase += TONE_HZ / SAMPLE_SPEED;
+        if (phase >= 1.0f) phase -= 1.0f;
+        out[i * SLOTS + 0] = s;
+        out[i * SLOTS + 1] = s;
+    }
+}
+#else
+/* One block: FRAMES samples. Mono in (left slot), stereo out. */
+void dsp_block(const int32_t *in, int32_t *out)
 {
     /* ---- block-rate control: snapshot configs, smooth, set up ramps ---- */
     stereo_state_t mode = active_stereo_mode();
@@ -356,78 +359,4 @@ __attribute__((unused)) static void dsp_effects(const int32_t *in, int32_t *out)
     st.cw = cw;
     st.dw = dw;
 }
-
-/* ------------------------------------------------------------------------ */
-/* Debug: test tone and level meters                                        */
-/* ------------------------------------------------------------------------ */
-
-/* All levels are raw 24-bit sample values, full scale = 8388607.
- * Peaks are held for METER_BLOCKS blocks (about 0.5 s), then refreshed. */
-#define METER_BLOCKS     750u
-#define TONE_HZ          1000.0f
-#define TONE_LEVEL       0.25f        /* -12 dBFS */
-
-volatile uint32_t audioBlocks  = 0;   /* blocks processed, counts up 1500 per second  */
-volatile int32_t  inPeakLeft   = 0;   /* input slot 0 (guitar, IN1L)                   */
-volatile int32_t  inPeakRight  = 0;   /* input slot 1 (unused, should stay near 0)     */
-volatile int32_t  outPeakLeft  = 0;   /* what is being sent to the DAC                 */
-volatile uint32_t inRawWord    = 0;   /* last raw input word, to check bit alignment   */
-
-static int32_t meterInL, meterInR, meterOutL;
-static uint32_t meterCount;
-static float tonePhase;
-
-static inline int32_t abs_s24(int32_t w)
-{
-    int32_t v = ((int32_t)((uint32_t)w << 8)) >> 8;   /* sign-extend from bit 23 */
-    return v < 0 ? -v : v;
-}
-
-static void update_meters(const int32_t *in, const int32_t *out)
-{
-    for (int i = 0; i < FRAMES; i++) {
-        int32_t a = abs_s24(in[i * SLOTS + 0]);
-        int32_t b = abs_s24(in[i * SLOTS + 1]);
-        int32_t c = abs_s24(out[i * SLOTS + 0]);
-        if (a > meterInL)  meterInL  = a;
-        if (b > meterInR)  meterInR  = b;
-        if (c > meterOutL) meterOutL = c;
-    }
-    inRawWord = (uint32_t)in[0];
-
-    if (++meterCount >= METER_BLOCKS) {
-        inPeakLeft  = meterInL;
-        inPeakRight = meterInR;
-        outPeakLeft = meterOutL;
-        meterInL = meterInR = meterOutL = 0;
-        meterCount = 0;
-    }
-}
-
-/* One block: FRAMES samples. Mono in (left slot), stereo out. */
-void dsp_block(const int32_t *in, int32_t *out)
-{
-    audioBlocks++;
-
-#if DSP_TEST_TONE
-    /* sine on both outputs, ignores the input */
-    for (int i = 0; i < FRAMES; i++) {
-        int32_t s = f_to_s24(TONE_LEVEL * sinf(2.0f * PI_F * tonePhase));
-        tonePhase += TONE_HZ / SAMPLE_SPEED;
-        if (tonePhase >= 1.0f) tonePhase -= 1.0f;
-        out[i * SLOTS + 0] = s;
-        out[i * SLOTS + 1] = s;
-    }
-#elif DSP_PASSTHROUGH
-    /* raw SAI words straight through: no conversion, inversion or filtering.
-     * Left input slot goes to both outputs. */
-    for (int i = 0; i < FRAMES; i++) {
-        out[i * SLOTS + 0] = in[i * SLOTS];
-        out[i * SLOTS + 1] = in[i * SLOTS];
-    }
-#else
-    dsp_effects(in, out);
-#endif
-
-    update_meters(in, out);
-}
+#endif /* DSP_TEST_TONE */

@@ -6,24 +6,35 @@ below is in date order.
 
 ---
 
-## Current state (2026-10-23)
+## Current state (2026-10-25)
 
-**Status:** codec I2C link drops out partway through `codec_init`. Audio path
-(SAI/DMA) runs. No analog output yet.
+**Status:** fresh start. All debug tooling removed (2026-10-25); the debug
+version is saved in `../Pedal_FW_snapshot_2026-10-25_debug/`. The codec
+initialises after a few attempts; analog line output not yet confirmed.
 
-### Debug switches currently set
+### What the firmware does at start-up
 
-| Switch | File | Value | Meaning |
-|---|---|---|---|
-| `DSP_TEST_TONE` | `Core/Inc/effects.h` | 1 | Output a 1 kHz, -12 dBFS sine on both channels, ignore input |
-| `DSP_PASSTHROUGH` | `Core/Inc/effects.h` | 1 | Raw input words copied to both outputs (only used when the tone is off) |
-| `CODEC_ID_ONLY` | `Core/Src/main.c` | 0 | 1 = `codec_init` stops after reset + ID check |
-| `CODEC_REG_DUMP` | `Core/Src/main.c` | 0 | 1 = read codec registers into `codecDump[]` after init and every second |
-| `I2C_DIGITAL_FILTER` | `Core/Src/main.c` | 15 | I2C digital noise filter, 15 x 250 ns = 3.75 us at the 4 MHz CSI clock |
-| `I2C_STRESS_TEST` | `Core/Src/main.c` | 1 | 200 codec ID reads with SAI off, then 200 with SAI on, before `codec_init` |
+1. CubeMX init, then `Init_State()` (ADC + pots) and `Init_Effects()`.
+2. Makes the DMA buffer non-cacheable (MPU region 7), sets flush-to-zero.
+3. `audio_start()`: SAI RX then TX with circular DMA; RX early/late frame-sync
+   interrupts disabled so HAL cannot abort the DMA on a start-up glitch.
+4. Retries `codec_init()` every 500 ms (with an I2C bus recovery between
+   attempts) until it succeeds. `codec_init`: reset + ID check, clocks,
+   start-up sequence (+100 ms settle), unmute DAC, headphones off, bias +
+   VMID, charge pump + DACs + line outputs, IN1L input, line-out 0 dB.
+5. Starts TIM7 (20 ms `Tick()`); the main loop runs `audio_watchdog()`,
+   which restarts both SAI blocks if either stops.
 
-To return to normal operation: `DSP_TEST_TONE 0`, `DSP_PASSTHROUGH 0`,
-`CODEC_ID_ONLY 0`, and remove the `DEBUG` blocks in `main.c` when done.
+Debug switch: `DSP_TEST_TONE` (effects.h) plays a 1 kHz -12 dBFS sine instead of the effects.
+Status variables in main.c for Live Watch: codecReady, codecError, codecAttempts,
+i2cError, audioBlocks, saiRestarts, saiErrorA/B, inPeak, outPeak, outputActive.
+
+Robustness kept from bring-up: I2C digital noise filter
+(`I2C_DIGITAL_FILTER`), 3 tries per codec write (`CODEC_WRITE_TRIES`),
+`WSEQ_SETTLE_MS`, bus recovery, SAI watchdog.
+
+The effect configs in `effects.c` currently point at fixed `FLOAT_x`
+constants left over from testing, not at the pots.
 
 ### Clock and peripheral configuration
 
@@ -51,46 +62,31 @@ To return to normal operation: `DSP_TEST_TONE 0`, `DSP_PASSTHROUGH 0`,
 | PB6 / PB7 | I2C1 SCL / SDA | SCLK / SDIN, address 0x1A |
 | PA6, PA7, PC4, PC5, PB0, PB1 | ADC | linpot_1, 2, 3, 4, 5, 6 |
 | PC0 | ADC | batt_status_adc |
-| PE11 / PE12 / PE13 | LEDs | stereo / effect / pedal status (show `startupStage` in binary) |
-| PE15 / PB11 / PB10 | LEDs | batt green / red (Error_Handler blink) / yellow (HardFault blink) |
+| PE11 / PE12 / PE13 | LEDs | stereo / effect / pedal status (unused) |
+| PE14 / PE15 / PB10 / PB11 | LEDs | battery LEDs (unused) |
 
-### Debug watch variables
+### Hardware state
 
-| Variable | Meaning |
-|---|---|
-| `startupStage` | 1 Init_State, 2 Init_Effects, 3 effects done, 4 starting SAI, 5 SAI started / codec_init retrying, 6 codec ready, 7 main loop |
-| `codecReady`, `codecInitAttempts`, `codecInitLast` | codec_init progress; negative codes listed in `codec_init` |
-| `codecInitHistory[8]` | Results of the first 8 codec_init attempts |
-| `i2cRecoveries`, `i2cSdaStuckCount` | I2C bus recoveries run, and how many found SDA held low |
-| `audioBlocks` | DSP blocks processed, ~1500/s |
-| `inPeakLeft`, `inPeakRight`, `outPeakLeft`, `inRawWord` | Audio level meters (raw 24-bit, full scale 8388607) |
-| `saiRxStartStatus`, `saiTxStartStatus`, `saiErrorCount`, `saiErrorCodeA/B` | SAI start results and HAL_SAI_ERROR_* bits |
-| `rxDmaRemaining`, `txDmaRemaining` | DMA NDTR; changing = DMA moving |
-| `audioRestarts` | Times the SAI watchdog restarted audio |
-| `errorHandlerCaller` | Nonzero = Error_Handler ran; return address of the caller |
-| `codecDump[]`, `codecDumpFirst*`, `lineOutLeftFaults` | Codec register snapshot and left-output check (only with `CODEC_REG_DUMP 1`) |
-| `pedal_cycles_last`, `pedal_cycles_max` | DSP cycle counts per block |
+- I2C lines twisted with ground, 100 ohm series resistors (fixed SAI clock
+  interference on I2C).
+- Charge pump caps: 2.2 uF electrolytics (CPVOUTN with + to ground).
+  Ceramic X5R/X7R still recommended.
+- LDO output: several 0.1 uF ceramics in parallel + 10 uF electrolytic.
+- Codec may have been stressed by DBVDD running at 1.8 V earlier.
 
 ### Open issues
 
-1. **`codec_init` needs a few attempts** (first 4 fail at `-15`, then
-   succeeds) after the charge pump caps were replaced with 2.2 uF
-   electrolytics. Ceramic X5R/X7R still recommended.
-2. **VMID not coming up** (VMIDC -0.2 V), line outputs silent. Charge pump
-   is fine. Explicit bias/VMID enable added; result pending.
-2. **Codec may be damaged** from running with DBVDD at 1.8 V while 3.3 V
-   signals drove its pins (see 2026-10-23).
-3. **Analog section never confirmed running.** VMIDC, CPVOUTP/N, CPCA/B all
-   measured ~0 V. Line output registers (R15, R94) read 0, R22 read 0.
-4. **Cold boot vs reflash difference** on audio start: fixed in firmware by
-   disabling the SAI RX frame-sync error interrupts and adding a watchdog;
-   not explicitly re-confirmed on a cold boot.
+1. **`codec_init` needs several attempts** to succeed (failures seen at the
+   start-up sequence and line-out steps). Likely still supply/noise related.
+2. **No analog output confirmed yet** on LINEOUTL/R.
+3. **Cold boot audio start** fix (frame-sync interrupts off + watchdog) not
+   explicitly re-confirmed.
 
 ### Things still marked VERIFY
 
 - `s24_to_f`: 24-bit samples assumed in the low bits of each 32-bit word. Confirm with a loopback.
 - `codec_init` `LIN_VOL = 00101` assumed 0 dB input gain.
-- WM8904 register bit positions used by `line_outputs_enable()` and `check_left_output()` (R4, R5, R15, R18, R22, R94, R98) were written from memory.
+- WM8904 register bit positions in `analog_bias_enable()` / `line_outputs_enable()` (R4, R5, R15, R18, R22, R94, R98) were written from memory.
 - MPU region 7 used for the DMA buffer must not clash with a CubeMX region.
 - Charge pump flying capacitor (CPCA-CPCB) value against the datasheet.
 - Interrupt priorities: everything is at 0; audio DMA should be highest.
@@ -310,3 +306,109 @@ To return to normal operation: `DSP_TEST_TONE 0`, `DSP_PASSTHROUGH 0`,
   `wseqWaitMs` and `wseqFirstRead` (R112 bit 0 should read 1 at first), a
   100 ms settle after idle (`WSEQ_SETTLE_MS`), and up to 3 tries per codec
   write (`CODEC_WRITE_TRIES`, count in `codecWriteRetries`).
+
+### 2026-10-25: fresh start
+
+- Saved the full debug version to `../Pedal_FW_snapshot_2026-10-25_debug/`.
+- Removed all debug features: test tone, passthrough, level meters, DSP
+  profiler, codec register dump and left-output check, I2C stress test,
+  init history and status variables, start-up stage LEDs, Error_Handler /
+  HardFault LED blinks, SAI error callback, DMA counters, and the
+  `CODEC_ID_ONLY` / `CODEC_REG_DUMP` / `CODEC_VMID_ENABLE` switches.
+- Kept the functional fixes: SAI frame-sync interrupt disable + watchdog,
+  codec retry loop with I2C bus recovery, I2C digital filter, codec write
+  retries, sequencer settle delay, explicit bias/VMID and line-out enable.
+- `codec_init` error codes renumbered: -9 headphone disable, -10 bias/VMID,
+  -11 line outputs, -12 to -15 input path, -16 line-out volume.
+- Re-added one debug switch: `DSP_TEST_TONE` in `effects.h` (default 1).
+  When 1, `dsp_block` ignores the input and plays a 1 kHz, -12 dBFS sine on
+  both outputs. Set to 0 for the effects chain.
+- Added live status variables in `main.c` (Live Watch): `codecReady`,
+  `codecError` (last `codec_init` code), `codecAttempts`, `i2cError`,
+  `audioBlocks` (+1500/s), `saiRestarts`, `saiErrorA/B`, `inPeak`, `outPeak`
+  (1 s peak, 8388607 = full scale) and `outputActive` (out > -60 dBFS).
+- Probing: MCLK at the codec has decent swing but a rounded, clock-like
+  shape (judged acceptable). All other probe points as expected except the
+  line-out pins, which show no tone.
+- Added a codec register dump: `codecRegs[256]` (index = register number,
+  0xDEAD = read failed), `codecRegsFailed`, `codecDumps`. Filled once after
+  `codec_init`; set `codecDumpRequest = 1` in the debugger to refresh.
+- First register dump (2026-10-25): output path configured as intended.
+  R5 = 0x43 (VMID on, normal), R15 = 3, R18 = 0x0E (DACs on), R21 = 0x0C05
+  (256 fs, 48 kHz), R22 = 6, R25 = 0x0A (I2S 24-bit), R30/31 = 0xC0 (0 dB),
+  R33 = 0 (unmuted), R59/60 = 57 (0 dB, unmuted), R94 = 0xFF, R98 = 1,
+  DC servo finished (R77 = 0x3F1F). Unreadable (0xDEAD): R7, R24, R48, R58,
+  R61, R65, R92, R108. R24 (DAC data source) and R61 (line-out bypass
+  select) are the two that still matter. Some of those are real registers,
+  so I2C reads still fail now and then.
+- Dump reads now retry 3 times. Added a debugger register write:
+  `codecWriteReg`, `codecWriteVal`, `codecWriteRequest`, `codecWriteResult`
+  (a fresh dump follows each write).
+- Re-dump: R24 = 80 (0x50, default, DACs take the normal audio-interface
+  channels), R61 = 0 (line outs fed from the DACs, bypass off). The whole
+  DAC-to-line-out path is configured correctly. Remaining I2C read failures
+  are put down to breadboard wiring noise.
+- Next: bypass test (R61 = 3 with a signal on IN1L) to split the analog
+  output stage from the DAC/digital side.
+- Issue: after the first dump, every later dump (and the debugger write)
+  failed on all reads. Likely cause: a failed read left the I2C bus or the
+  peripheral stuck busy, and nothing recovered it outside the init loop.
+  Fix: `i2c_bus_recover()` before servicing any debugger request and after
+  each failed dump read. Added `i2cLastStatus` (1 error, 2 busy, 3 timeout);
+  `i2cError` now also updates on dump failures.
+- Dump after a debugger write works (recovery fix confirmed). Bypass test
+  (R61 = 3): nothing obvious; with ~2 Vpp on IN1L only a very small signal
+  on the line out. 2 Vpp is above the input full scale, so a healthy
+  path should give a large output: points at the line-out stage, its load
+  or the pins. Next: max input/output gain via debugger writes (R44 = 31,
+  R59/R60 = 191), check inPeak, and try the headphone outputs (R90) as a
+  second output stage.
+- Unpowered resistance LINEOUT to GND: ~70 ohm (expected several kohm).
+  A load or short on the line out would explain the tiny bypass output.
+  Next: find what it is (compare other output pins, disconnect downstream,
+  look for bridges to the grounded LINEOUTFB pin).
+- Powered, LINEOUTL/R read ~20 kohm to GND, so the 70 ohm unpowered
+  reading was the chip's unpowered structure, not a real short. In bypass
+  the small line-out signal follows the input frequency, but changing R44
+  / R59 / R60 gain does nothing. A real bypass signal would scale with
+  those gains, so this is probably the input coupling across the wiring
+  and the output stage is not actually driving. Next: mute/disable test to
+  confirm coupling, then the headphone outputs (R90).
+- Mute test: the small "bypass" wave stays with input muted and line
+  outputs off, so it is coupling from the wiring, not the codec.
+- Headphone outputs (R90 = 17, 51, 119, 255; R57/R58 = 185, read back 57
+  because the VU bit is write-only): same result as the line outs, no output.
+- Conclusion so far: both output stages are configured on (registers read
+  back correct) but neither drives its pins, from the DAC or the bypass.
+  The parts they share: charge pump rails (CPVOUTP/N, the only supply for
+  the output amps), VMID/bias, the HPOUTFB/LINEOUTFB ground references, and
+  the chip itself. Given the earlier reversed CPVOUTN capacitor and DBVDD
+  mistake, a damaged codec is now the leading suspect.
+- Remeasured: everything checks out except VMIDC = -0.2 V (should be about
+  AVDD/2 = 0.9 V) while R5 = 0x43 says VMID is on. The output amps are
+  referenced to VMID, so this alone explains both output stages being dead.
+  A negative VMIDC can only come from the negative charge-pump rail
+  (CPVOUTN) or a ground offset, so suspect a leak/short or miswire between
+  VMIDC (or its capacitor's ground side) and CPVOUTN. Next: R98 = 0 and
+  R5 = 71 tests, unpowered resistance VMIDC to CPVOUTN / GND.
+- VMID tests: R98 = 0 (charge pump off) made no difference, so CPVOUTN is
+  not the cause. R5 = 71 (VMID_RES = 11, 2 x 5k fast-start divider) pulled
+  VMIDC up to ~0.8 V. So the VMID circuit works but something loads VMIDC
+  hard: the normal 2 x 50k divider cannot hold it up, the 2 x 5k one
+  nearly can (works out to roughly a 20 kohm load). VMIDC cap is a 10 uF
+  electrolytic, correct polarity. Suspects: leakage in that electrolytic,
+  or another path on the breadboard row. Next: check output with R5 = 71,
+  then remove/replace the cap (4.7 uF X5R/X7R ceramic preferred).
+- VMIDC with the cap removed and nothing else attached: 0.45-0.5 V in
+  normal mode (expected ~0.9 V). So the load is at the chip/breakout pin,
+  not the cap. Fast-start mode (VMIDC ~0.8 V) still gives no line output.
+- Conclusion: VMID node loaded by ~20-25 kohm from inside the chip or its
+  pad/breakout, and the output stages do not drive even with VMID mostly
+  restored. Most likely a damaged codec (history: DBVDD miswire, reversed
+  CPVOUTN cap, supply dips). Last check before replacing: unpowered
+  VMIDC-to-GND resistance and solder bridges at the pin/exposed pad.
+- Unpowered, nothing attached: VMIDC to GND = 1.7 kohm; VMIDC to
+  CPVOUTP/N drifts 20 kohm to 2 Mohm (meter charging the charge-pump caps,
+  not meaningful). 1.7 kohm to ground is a real low-resistance path at the
+  pin: a solder bridge / pad short or internal damage. Next: reverse-lead
+  check, inspect/reflow the codec, else replace it.
