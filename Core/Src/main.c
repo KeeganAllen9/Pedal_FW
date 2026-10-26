@@ -132,6 +132,13 @@ volatile int8_t   codecInitHistory[CODEC_HISTORY_LEN];
  * -1 clocks (R22), -2 charge pump on (R98), -3 DACs on (R18), -4 line out PGAs (R15),
  * -5 output ENA, -6 ENA_DLY, -7 ENA_OUTP, -8 RMV_SHORT (all R94) */
 volatile int      lineOutEnableResult = 1;
+
+#define CODEC_WRITE_TRIES 3      /* attempts per codec register write before giving up */
+#define WSEQ_SETTLE_MS    100u   /* extra wait after the start-up sequence reports idle  */
+volatile uint32_t codecWriteRetries = 0;      /* NACKed writes that were retried         */
+volatile uint32_t wseqWaitMs        = 0;      /* ms until WSEQ_BUSY cleared; ~300 expected */
+volatile uint16_t wseqFirstRead     = 0xFFFF; /* first R112 read after starting the sequence:
+                                                 bit 0 should be 1 (busy) if the wait is valid */
 volatile uint32_t lineOutI2cError     = 0;   /* HAL_I2C_ERROR_* of the failing transfer */
 
 /* DEBUG: codec registers read back once after codec_init succeeds.
@@ -1045,7 +1052,15 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 static HAL_StatusTypeDef codec_write(uint8_t reg, uint16_t val)
 {
     uint8_t b[2] = { (uint8_t)(val >> 8), (uint8_t)(val & 0xFF) };
-    return HAL_I2C_Mem_Write(&hi2c1, WM8904_ADDR, reg, I2C_MEMADD_SIZE_8BIT, b, 2, 100);
+    HAL_StatusTypeDef st = HAL_ERROR;
+    /* a NACKed write did not take effect, so retrying it is safe */
+    for (int attempt = 0; attempt < CODEC_WRITE_TRIES; attempt++) {
+        st = HAL_I2C_Mem_Write(&hi2c1, WM8904_ADDR, reg, I2C_MEMADD_SIZE_8BIT, b, 2, 100);
+        if (st == HAL_OK) return HAL_OK;
+        codecWriteRetries++;
+        HAL_Delay(2);
+    }
+    return st;
 }
 
 static HAL_StatusTypeDef codec_read(uint8_t reg, uint16_t *val)
@@ -1070,9 +1085,18 @@ static int wseq_wait_idle(uint32_t timeout_ms)
 {
     uint32_t t0 = HAL_GetTick();
     uint16_t v;
+    bool first = true;
     do {
-        if (codec_read(WM_R112_WSEQ4, &v) == HAL_OK && !(v & 1u)) return 0;
+        if (codec_read(WM_R112_WSEQ4, &v) == HAL_OK) {
+            if (first) { wseqFirstRead = v; first = false; }   /* DEBUG */
+            if (!(v & 1u)) {
+                wseqWaitMs = HAL_GetTick() - t0;               /* DEBUG */
+                HAL_Delay(WSEQ_SETTLE_MS);   /* margin in case BUSY was read before it set */
+                return 0;
+            }
+        }
     } while ((HAL_GetTick() - t0) < timeout_ms);
+    wseqWaitMs = HAL_GetTick() - t0;
     return -1;
 }
 

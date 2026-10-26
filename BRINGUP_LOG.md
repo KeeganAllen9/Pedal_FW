@@ -302,3 +302,11 @@ To return to normal operation: `DSP_TEST_TONE 0`, `DSP_PASSTHROUGH 0`,
   noise now the charge pump runs; any write to R0 is a software reset, so a
   corrupted transfer can reset the codec. Test: `CODEC_REG_DUMP 0` so there
   is no I2C after `codec_init`, then check the tone on LINEOUTL/R and VMIDC.
+- With no post-init I2C: never a tone; ~10-pulse 10 kHz bursts every <1 s
+  were the codec_init retries (address byte + NACK). Later boots: `-9`
+  (R90 write right after the start-up sequence) ~15 times, then success.
+- Theory: `wseq_wait_idle()` returns before the sequencer is really done, so
+  the R90 write lands while the codec ignores normal writes. Added
+  `wseqWaitMs` and `wseqFirstRead` (R112 bit 0 should read 1 at first), a
+  100 ms settle after idle (`WSEQ_SETTLE_MS`), and up to 3 tries per codec
+  write (`CODEC_WRITE_TRIES`, count in `codecWriteRetries`).
