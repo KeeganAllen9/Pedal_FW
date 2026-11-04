@@ -18,7 +18,11 @@
 #define RECENCY_DARKEN   1   /* 1 = older repeats get darker than the tone setting */
 #endif
 #ifndef DSP_TEST_TONE
-#define DSP_TEST_TONE    1   /* 1 = ignore the input, play a 1 kHz -12 dBFS sine on both outputs */
+#define DSP_TEST_TONE    0   /* 1 = ignore the input, play a 1 kHz -12 dBFS triangle on both outputs */
+#endif
+#ifndef DSP_PASSTHROUGH
+#define DSP_PASSTHROUGH  0   /* 1 = skip the effects, copy the left input to both outputs.
+                                DSP_TEST_TONE takes priority */
 #endif
 
 /* Recency is counted in feedback passes, so real repeats only use a small part
@@ -40,20 +44,36 @@
 #define CH_LEN           4096u // must be a power of 2 for memory bs
 #define CH_MASK          (CH_LEN - 1u)
 #define CH_DELAY_MIN     (0.005f * SAMPLE_SPEED)     /* 5 ms centre delay at length 0  */
-#define CH_DELAY_MAX     (0.040f * SAMPLE_SPEED)     /* 40 ms centre delay at length 1 */
+#define CH_DELAY_MAX     (0.060f * SAMPLE_SPEED)     /* 40 ms centre delay at length 1 */
 #define CH_DEPTH_MAX     (0.007f * SAMPLE_SPEED)     /* +/- 7 ms at depth = 1      */
 #define CH_RATE_MIN      0.1f                        /* Hz at speed 0              */
 #define CH_RATE_MAX      8.0f                        /* Hz at speed 1              */
-#define CH_XF_MAX        0.5f                        /* loop gain is crossfeed squared */
+#define CH_XF_MAX        0.9f                        /* loop gain is crossfeed squared */
 
 #define PAN_STEP_MAX     0.5f                        /* pan modes: position change per repeat at pan speed 1 */
 
 // used for effects configs
-extern const float FLOAT_0_0;
+extern const float FLOAT_0_00;
+extern const float FLOAT_0_05;
+extern const float FLOAT_0_10;
+extern const float FLOAT_0_15;
+extern const float FLOAT_0_20;
 extern const float FLOAT_0_25;
-extern const float FLOAT_0_5;
+extern const float FLOAT_0_30;
+extern const float FLOAT_0_35;
+extern const float FLOAT_0_40;
+extern const float FLOAT_0_45;
+extern const float FLOAT_0_50;
+extern const float FLOAT_0_55;
+extern const float FLOAT_0_60;
+extern const float FLOAT_0_65;
+extern const float FLOAT_0_70;
 extern const float FLOAT_0_75;
-extern const float FLOAT_1_0;
+extern const float FLOAT_0_80;
+extern const float FLOAT_0_85;
+extern const float FLOAT_0_90;
+extern const float FLOAT_0_95;
+extern const float FLOAT_1_00;
 
 /// @brief clears the delay lines and loads the DSP state from the configs. call after Init_State
 void Init_Effects(void);

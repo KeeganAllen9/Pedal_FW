@@ -9,7 +9,7 @@ volatile float pots[LINPOT_COUNT] = {};
 volatile float battLevel = 0.0f;
 
 volatile io_state_t ioState = IO_STATE_DISABLED;
-volatile stereo_state_t stereoState = STEREO_PINGPONG;
+volatile stereo_state_t stereoState = STEREO_DISABLED;
 volatile bool effectEnabled = false;
 
 // ADC -------------------------------------------------------------
@@ -27,6 +27,9 @@ volatile bool effectEnabled = false;
 #define POT_RAW_MAX 4055.0f
 /// @brief one-pole smoothing per scan (100 Hz). 0.3 settles in about 100 ms
 #define POT_SMOOTH 0.3f
+/// @brief pots[] only moves once the filtered reading is this far away (fraction
+/// of travel), so ADC noise cannot wobble a still knob. 0.004 is about 16 ADC counts
+#define POT_HYSTERESIS 0.004f
 /// @brief how long Init_State waits for the first scan before giving up
 #define ADC_FIRST_SCAN_TIMEOUT_MS 50u
 
@@ -48,6 +51,9 @@ __attribute__((section(".dma_buffer"), aligned(32))) static volatile uint16_t ad
 
 static volatile bool adcFirstScanDone = false;
 
+/// @brief smoothed readings before hysteresis, from -POT_HYSTERESIS to 1 + POT_HYSTERESIS
+static float potFiltered[LINPOT_COUNT];
+
 static inline float clampf(float x, float lo, float hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
@@ -66,10 +72,18 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
         if (p < 0) continue;
 
         float v = clampf(((float)adcRaw[r] - POT_RAW_MIN) * (1.0f / (POT_RAW_MAX - POT_RAW_MIN)), 0.0f, 1.0f);
+        // widened by the hysteresis on both sides so pots[] can still reach 0 and 1
+        v = v * (1.0f + 2.0f * POT_HYSTERESIS) - POT_HYSTERESIS;
         if (adcFirstScanDone) {
-            pots[p] += POT_SMOOTH * (v - pots[p]);
+            potFiltered[p] += POT_SMOOTH * (v - potFiltered[p]);
+            if (potFiltered[p] > pots[p] + POT_HYSTERESIS) {
+                pots[p] = potFiltered[p] - POT_HYSTERESIS;
+            } else if (potFiltered[p] < pots[p] - POT_HYSTERESIS) {
+                pots[p] = potFiltered[p] + POT_HYSTERESIS;
+            }
         } else {
-            pots[p] = v;
+            potFiltered[p] = v;
+            pots[p] = clampf(v, 0.0f, 1.0f);
         }
     }
 

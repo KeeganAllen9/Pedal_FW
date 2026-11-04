@@ -4,42 +4,59 @@
 #include <string.h>
 #include <math.h>
 
-const float FLOAT_0_0 = 0.0f;
+const float FLOAT_0_00 = 0.0f;
+const float FLOAT_0_05 = 0.05f;
+const float FLOAT_0_10 = 0.10f;
+const float FLOAT_0_15 = 0.15f;
+const float FLOAT_0_20 = 0.20f;
 const float FLOAT_0_25 = 0.25f;
-const float FLOAT_0_5 = 0.5f;
+const float FLOAT_0_30 = 0.30f;
+const float FLOAT_0_35 = 0.35f;
+const float FLOAT_0_40 = 0.40f;
+const float FLOAT_0_45 = 0.45f;
+const float FLOAT_0_50 = 0.50f;
+const float FLOAT_0_55 = 0.55f;
+const float FLOAT_0_60 = 0.60f;
+const float FLOAT_0_65 = 0.65f;
+const float FLOAT_0_70 = 0.70f;
 const float FLOAT_0_75 = 0.75f;
-const float FLOAT_1_0 = 1.0f;
+const float FLOAT_0_80 = 0.80f;
+const float FLOAT_0_85 = 0.85f;
+const float FLOAT_0_90 = 0.90f;
+const float FLOAT_0_95 = 0.95f;
+const float FLOAT_1_00 = 1.0f;
 
 // effect parameters -------------------------------------------------------------
 // every config points at a value from 0 to 1 (a pot or a FLOAT_ constant)
 
 /// @brief scale applied onto the dry -> wet conversion into delay
-const volatile float* configDelayStrength = &FLOAT_1_0;
+const volatile float* configDelayStrength = &FLOAT_0_50;
 
 /// @brief length between delay replaying
-const volatile float* configDelayLength = &FLOAT_0_0;
+const volatile float* configDelayLength = &pots[0];
 
-const volatile float* configDelaySustain = &FLOAT_0_0;
+const volatile float* configDelaySustain = &FLOAT_0_50;
 
 /// @brief brightness of the repeats, 0 = dark, 1 = bright
-const volatile float* configDelayTone = &FLOAT_0_5;
+const volatile float* configDelayTone = &FLOAT_0_50;
 
 /// @brief level of the repeats added on top of the chorus output
-const volatile float* configDelayMix = &FLOAT_0_5;
+const volatile float* configDelayMix = &pots[1];
 
-const volatile float* configChorusModulationScale = &FLOAT_0_0;
+const volatile float* configChorusModulationScale = &FLOAT_0_20;
 
-const volatile float* configChorusModulationSpeed = &FLOAT_0_0;
+const volatile float* configChorusModulationSpeed = &FLOAT_0_50;
 
-const volatile float* configChorusFeedbackStrength = &FLOAT_0_0;
+const volatile float* configChorusFeedbackStrength = &FLOAT_0_20;
 
-const volatile float* configChorusFeedbackLength = &FLOAT_0_0;
+/// @brief centre delay of both chorus lines, also the time between feedback passes
+const volatile float* configChorusDelay = &FLOAT_0_50;
 
 /// @brief dry -> chorus crossfade, 0.5 = classic chorus
-const volatile float* configChorusMix = &FLOAT_0_5;
+const volatile float* configChorusMix = &pots[2];
 
 /// @brief STEREO_PANLEFT / STEREO_PANRIGHT: how far each repeat steps towards the side
-const volatile float* configPanSpeed = &FLOAT_0_5;
+const volatile float* configPanSpeed = &FLOAT_0_50;
 
 // code for effects module -------------------------------------------------------------
 
@@ -117,7 +134,7 @@ static inline stereo_state_t active_stereo_mode(void)
 /* Snapshot every config and map it to DSP units. Called once per block. */
 static void read_configs(ctrl_t *c, stereo_state_t mode)
 {
-    c->dly  = DE_MIN_SAMPLES * powf(DE_MAX_SAMPLES / DE_MIN_SAMPLES, read_config(configDelayLength));
+    c->dly  = DE_MIN_SAMPLES + (DE_MAX_SAMPLES - DE_MIN_SAMPLES) * read_config(configDelayLength);
     c->fb   = DE_MAX_SUSTAIN * read_config(configDelaySustain);
     c->send = read_config(configDelayStrength);
     c->tone = read_config(configDelayTone);
@@ -125,7 +142,7 @@ static void read_configs(ctrl_t *c, stereo_state_t mode)
     c->dep  = read_config(configChorusModulationScale);
     c->rate = CH_RATE_MIN * powf(CH_RATE_MAX / CH_RATE_MIN, read_config(configChorusModulationSpeed));
     c->xf   = CH_XF_MAX * read_config(configChorusFeedbackStrength);
-    c->chc  = CH_DELAY_MIN + (CH_DELAY_MAX - CH_DELAY_MIN) * read_config(configChorusFeedbackLength);
+    c->chc  = CH_DELAY_MIN + (CH_DELAY_MAX - CH_DELAY_MIN) * read_config(configChorusDelay);
     c->cmix = read_config(configChorusMix);
     c->pan  = PAN_STEP_MAX * read_config(configPanSpeed);
 
@@ -205,17 +222,26 @@ void Init_Effects(void)
 #define TONE_HZ          1000.0f
 #define TONE_LEVEL       0.25f        /* -12 dBFS */
 
-/* sine on both outputs, ignores the input */
+/* triangle on both outputs, ignores the input */
 void dsp_block(const int32_t *in, int32_t *out)
 {
     static float phase;
     (void)in;
     for (int i = 0; i < FRAMES; i++) {
-        int32_t s = f_to_s24(TONE_LEVEL * sinf(2.0f * PI_F * phase));
+        int32_t s = f_to_s24(TONE_LEVEL * (4.0f * fabsf(phase - 0.5f) - 1.0f));
         phase += TONE_HZ / SAMPLE_SPEED;
         if (phase >= 1.0f) phase -= 1.0f;
         out[i * SLOTS + 0] = s;
         out[i * SLOTS + 1] = s;
+    }
+}
+#elif DSP_PASSTHROUGH
+/* left input slot copied untouched to both outputs */
+void dsp_block(const int32_t *in, int32_t *out)
+{
+    for (int i = 0; i < FRAMES; i++) {
+        out[i * SLOTS + 0] = in[i * SLOTS];
+        out[i * SLOTS + 1] = in[i * SLOTS];
     }
 }
 #else
@@ -359,4 +385,4 @@ void dsp_block(const int32_t *in, int32_t *out)
     st.cw = cw;
     st.dw = dw;
 }
-#endif /* DSP_TEST_TONE */
+#endif /* DSP_TEST_TONE, DSP_PASSTHROUGH */

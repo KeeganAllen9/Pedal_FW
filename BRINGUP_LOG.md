@@ -25,7 +25,7 @@ initialises after a few attempts; analog line output not yet confirmed.
 5. Starts TIM7 (20 ms `Tick()`); the main loop runs `audio_watchdog()`,
    which restarts both SAI blocks if either stops.
 
-Debug switch: `DSP_TEST_TONE` (effects.h) plays a 1 kHz -12 dBFS sine instead of the effects.
+Debug switches (effects.h): `DSP_TEST_TONE` plays a 1 kHz -12 dBFS triangle; `DSP_PASSTHROUGH` copies the left input to both outputs. Both skip the effects.
 Status variables in main.c for Live Watch: codecReady, codecError, codecAttempts,
 i2cError, audioBlocks, saiRestarts, saiErrorA/B, inPeak, outPeak, outputActive.
 
@@ -33,8 +33,9 @@ Robustness kept from bring-up: I2C digital noise filter
 (`I2C_DIGITAL_FILTER`), 3 tries per codec write (`CODEC_WRITE_TRIES`),
 `WSEQ_SETTLE_MS`, bus recovery, SAI watchdog.
 
-The effect configs in `effects.c` currently point at fixed `FLOAT_x`
-constants left over from testing, not at the pots.
+`configDelayLength` follows pot 1 (`pots[0]`, PA6). The other effect configs
+in `effects.c` still point at fixed `FLOAT_x` constants, not at the pots.
+All pots pass through `POT_HYSTERESIS` in `ioState.c`.
 
 ### Clock and peripheral configuration
 
@@ -412,3 +413,71 @@ constants left over from testing, not at the pots.
   not meaningful). 1.7 kohm to ground is a real low-resistance path at the
   pin: a solder bridge / pad short or internal damage. Next: reverse-lead
   check, inspect/reflow the codec, else replace it.
+- Reverse-lead check, VMIDC to GND: 1.7 kohm one way, ~14 kohm the other.
+  Asymmetric, so it is a diode-like path (internal protection structure),
+  not a solder bridge (which would read the same both ways). A healthy one
+  would be very high in the reverse direction; 14 kohm means it leaks.
+  Verdict: codec damaged internally at the VMID node (and output stages do
+  not drive). Replace the codec.
+
+### 2026-11-01: replacement codec
+
+- New WM8904 installed. No firmware change: `DSP_TEST_TONE` = 1, build up to
+  date. Not yet tested on the new chip. First checks: VMIDC to GND high in
+  both directions unpowered; VMIDC about 0.9 V powered; 1 kHz tone at about
+  0.7 Vpp on LINEOUTL/R.
+- First power-up: `codecError` = -1 (first I2C write, the reset, fails).
+  VMIDC and the charge-pump rails at 0 V, which is expected because the
+  codec was never configured. Points at I2C, power or soldering on the new
+  chip, not the analog side. Checking `i2cError`, chip supplies, orientation
+  and the SCL/SDA joints.
+- **Milestone: first real analog output.** The replacement codec comes up
+  and LINEOUT shows a real sine. The new chip needed some solder joints redone
+  first. The old chip's leaky VMIDC reading still points to damage.
+- Test tone changed from sine to triangle (same 1 kHz, -12 dBFS) to confirm
+  the scope is showing the firmware's signal.
+- Triangle test tone confirmed on the scope after redoing solder joints.
+- Added `DSP_PASSTHROUGH` (default 1), `DSP_TEST_TONE` now default 0, effects
+  still off. Raw left input words go to both outputs. Not yet tested.
+- Input-to-output passthrough works. The audio path is confirmed end to end.
+- Input stage issue: a function generator driven directly into the op-amp
+  input overrides the 1 Mohm bias to 1.85 V, so the input swings negative.
+  Moving the generator's ground to 1.85 V did not help. Likely fix: series
+  input capacitor between the source and the bias node (a guitar pickup
+  would pull the bias down the same way without one).
+- Input bias fixed with a series capacitor at the op-amp input.
+- Simple delay config for a guitar and amp test: `DSP_PASSTHROUGH` = 0,
+  DelayLength 0.75 (about 550 ms), Sustain 0.5 (feedback 0.45), Mix 0.5,
+  Strength 1, ChorusMix 0, `stereoState` = STEREO_DISABLED (same signal on
+  both outputs). Configs are still fixed constants, not pots. First run of
+  the effects chain on real audio; not yet tested.
+- First guitar and amp test: nothing heard when playing; connectors checked
+  by the user. Cause not found yet. Reading through the effects code showed
+  no obvious fault, but it has not run on real audio here. Next: `inPeak` /
+  `outPeak` while strumming to split input, firmware and output.
+- Guitar test meters: `inPeak` 6166549 (about 0.52 V peak at IN1L by the code's
+  full-scale figure), `outPeak` about 5146342, so signal passes through the
+  firmware. A very hard strum started a 1-2 kHz tone that lasted until power
+  off. Cause not known. Leading concern: op-amp output overdriving IN1L past
+  the codec's supply rails and latching it up. Other candidates: output-to-input
+  coupling, amp/pickup feedback. The delay's feedback (0.45) should not be able
+  to sustain a tone by itself. Next: limit the level at IN1L, check new chip
+  (VMIDC), scope LINEOUTL, take meter readings if the tone returns.
+- Guitar and amp now working, cause was unintentionally grounding output line.
+
+### 2026-11-03: first pot
+
+- 10 kohm pot wired to pot 1 (PA6, linpot_1) between 3V3 and GND.
+  `configDelayLength` now points at `pots[0]`: 20 ms to 1.67 s, exponential,
+  about 180 ms at mid travel. First use of the pot ADC path. Builds; not yet
+  tested on hardware. Config in the code at this point: delay Strength,
+  Sustain and Mix 0.5, ChorusMix 0. To check: `pots[0]` sweeps 0 to 1 in Live
+  Watch, and no pitch wobble on the repeats with the knob still (ADC noise
+  moves the delay time, most at long settings).
+- Warble heard on the repeats with the pot in control. Assumed cause: ADC noise
+  moving the delay time, which bends the pitch (not yet confirmed). Added
+  `POT_HYSTERESIS` (0.004, about 16 ADC counts) on all pots in `ioState.c`.
+- Delay length mapping changed from exponential to linear. Builds; neither
+  change tested on hardware yet. To check: `pots[0]` holds still in Live Watch
+  with the knob untouched. If it holds and the warble remains, the pot is not
+  the cause.
