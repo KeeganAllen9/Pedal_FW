@@ -29,18 +29,19 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+/// @brief audio DMA buffers, one 1 KB block so a single MPU region covers both
 typedef struct {
-    int32_t rx[2 * HALF];
-    int32_t tx[2 * HALF];
-} dma_bufs_t;
+    int32_t rx[2 * HALF_WORDS];
+    int32_t tx[2 * HALF_WORDS];
+} audio_buffers_t;
 
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 extern I2C_HandleTypeDef hi2c1;
-extern SAI_HandleTypeDef hsai_BlockA1;   /* TX, master      */
-extern SAI_HandleTypeDef hsai_BlockB1;   /* RX, sync slave  */
+extern SAI_HandleTypeDef hsai_BlockA1;   ///< TX, master
+extern SAI_HandleTypeDef hsai_BlockB1;   ///< RX, sync slave
 
 /* USER CODE END PD */
 
@@ -48,28 +49,26 @@ extern SAI_HandleTypeDef hsai_BlockB1;   /* RX, sync slave  */
 /* USER CODE BEGIN PM */
 #define WM8904_ADDR      (0x1A << 1)
 
-#define WM_R0_ID_RESET   0x00u  /* write any value = reset; reads 0x8904            */
-#define WM_R12_PWR0      0x0Cu  /* bit1 INL_ENA, bit0 INR_ENA                       */
-#define WM_R18_PWR6      0x12u  /* bit1 ADCL_ENA, bit0 ADCR_ENA                     */
-#define WM_R20_CLK0      0x14u  /* bit0 MCLK_DIV (1: SYSCLK = MCLK / 2)             */
-#define WM_R22_CLK2      0x16u  /* bit2 CLK_SYS_ENA, bit1 CLK_DSP_ENA               */
-#define WM_R33_DAC1      0x21u  /* DAC mute and filter controls (0 = unmuted)       */
-#define WM_R44_LIN       0x2Cu  /* bit7 LINMUTE, bits4:0 LIN_VOL                    */
-#define WM_R46_LIN_IP    0x2Eu  /* [5:4] L_IP_SEL_N, [3:2] L_IP_SEL_P, [1:0] L_MODE */
-#define WM_R59_LINEOUTL  0x3Bu  /* bit8 MUTE, bit7 VU, bit6 ZC, bits5:0 VOL         */
-#define WM_R60_LINEOUTR  0x3Cu  /* same layout, right channel                       */
-#define WM_R90_HP0       0x5Au  /* headphone enable / short-removal bits            */
-#define WM_R108_WSEQ0    0x6Cu  /* bit8 WSEQ_ENA                                    */
-#define WM_R111_WSEQ3    0x6Fu  /* bit8 WSEQ_START, bits5:0 start index             */
-#define WM_R112_WSEQ4    0x70u  /* bit0 WSEQ_BUSY (readable while sequencer runs)   */
-/* VERIFY bit positions below against the WM8904 datasheet. */
-#define WM_R4_BIAS0      0x04u  /* bit0 BIAS_ENA                                    */
-#define WM_R5_VMID0      0x05u  /* bit6 VMID_BUF_ENA, bits2:1 VMID_RES (01 normal,
-                                   11 fast start), bit0 VMID_ENA                   */
-#define WM_R15_PWR3      0x0Fu  /* bit1 LINEOUTL_PGA_ENA, bit0 LINEOUTR_PGA_ENA     */
-#define WM_R94_LINEOUT0  0x5Eu  /* L: bit7 RMV_SHORT, bit6 ENA_OUTP, bit5 ENA_DLY,
-                                   bit4 ENA; R: same in bits 3..0 (layout as R90)  */
-#define WM_R98_CP0       0x62u  /* bit0 CP_ENA                                      */
+#define WM_R0_ID_RESET   0x00u  ///< write = reset, reads 0x8904
+#define WM_R12_PWR0      0x0Cu  ///< bit1 INL_ENA, bit0 INR_ENA
+#define WM_R18_PWR6      0x12u  ///< bit1 ADCL_ENA, bit0 ADCR_ENA
+#define WM_R20_CLK0      0x14u  ///< bit0 MCLK_DIV
+#define WM_R22_CLK2      0x16u  ///< bit2 CLK_SYS_ENA, bit1 CLK_DSP_ENA
+#define WM_R33_DAC1      0x21u  ///< DAC mute and filters, 0 = unmuted
+#define WM_R44_LIN       0x2Cu  ///< bit7 LINMUTE, bits4:0 LIN_VOL
+#define WM_R46_LIN_IP    0x2Eu  ///< [5:4] L_IP_SEL_N, [3:2] L_IP_SEL_P, [1:0] L_MODE
+#define WM_R59_LINEOUTL  0x3Bu  ///< bit8 MUTE, bit7 VU, bit6 ZC, bits5:0 VOL
+#define WM_R60_LINEOUTR  0x3Cu  ///< same layout as R59
+#define WM_R90_HP0       0x5Au  ///< headphone enable and short removal
+#define WM_R108_WSEQ0    0x6Cu  ///< bit8 WSEQ_ENA
+#define WM_R111_WSEQ3    0x6Fu  ///< bit8 WSEQ_START, bits5:0 start index
+#define WM_R112_WSEQ4    0x70u  ///< bit0 WSEQ_BUSY
+// VERIFY bit positions below against the WM8904 datasheet
+#define WM_R4_BIAS0      0x04u  ///< bit0 BIAS_ENA
+#define WM_R5_VMID0      0x05u  ///< bit6 VMID_BUF_ENA, bits2:1 VMID_RES (01 normal, 11 fast), bit0 VMID_ENA
+#define WM_R15_PWR3      0x0Fu  ///< bit1 LINEOUTL_PGA_ENA, bit0 LINEOUTR_PGA_ENA
+#define WM_R94_LINEOUT0  0x5Eu  ///< L: bit7 RMV_SHORT, bit6 ENA_OUTP, bit5 ENA_DLY, bit4 ENA. R: same in bits 3:0
+#define WM_R98_CP0       0x62u  ///< bit0 CP_ENA
 
 /* USER CODE END PM */
 
@@ -89,55 +88,36 @@ TIM_HandleTypeDef htim7;
 
 /* USER CODE BEGIN PV */
 
-/* ------------------------------------------------------------------------ */
-/* DMA buffers: one 1 KB block so a single MPU region covers both            */
-/* ------------------------------------------------------------------------ */
-_Static_assert(sizeof(dma_bufs_t) == 1024, "MPU region below assumes exactly 1 KB");
+_Static_assert(sizeof(audio_buffers_t) == 1024, "MPU region assumes exactly 1 KB");
 
-/* Must live in DMA-reachable RAM (AXI SRAM here; DMA1/2 cannot reach DTCM). */
-__attribute__((section(".dma_buffer"), aligned(1024))) static dma_bufs_t dma;
+/// @brief audio DMA buffers, in AXI SRAM because DMA1 cannot reach DTCM
+__attribute__((section(".dma_buffer"), aligned(1024))) static audio_buffers_t audioBuffers;
 
-#define CODEC_RETRY_MS     500u  /* gap between codec_init attempts at start-up            */
-#define CODEC_WRITE_TRIES  3     /* attempts per codec register write before giving up     */
-#define WSEQ_SETTLE_MS     100u  /* extra wait after the start-up sequence reports idle     */
-
-/* I2C digital noise filter: ignore pulses shorter than 15 kernel clocks
- * (15 x 250 ns = 3.75 us at the 4 MHz CSI clock). Rejects spikes coupled from
- * the SAI clocks; keep it well under half an SCL period if I2C is sped up. */
+/// @brief gap between codec_init attempts at start-up
+#define CODEC_RETRY_MS 500u
+/// @brief attempts per codec register write
+#define CODEC_WRITE_TRIES 3
+/// @brief extra wait after the start-up sequence reports idle
+#define WSEQ_SETTLE_MS 100u
+/// @brief ignores I2C pulses under 15 kernel clocks (3.75 us), rejects SAI clock spikes
 #define I2C_DIGITAL_FILTER 15u
+/// @brief blocks per peak meter window, 1 s
+#define METER_BLOCKS 1500u
+/// @brief output level that counts as active, -60 dBFS
+#define OUTPUT_ACTIVE_MIN (8388607 / 1000)
 
-/* Live status, for the debugger's Live Watch */
-volatile uint32_t codecReady    = 0;  /* 1 = codec_init succeeded, audio path configured         */
-volatile int32_t  codecError    = 0;  /* last codec_init result: 0 ok, negative = failed step     */
-volatile uint32_t codecAttempts = 0;  /* codec_init calls so far (1 = worked first time)          */
-volatile uint32_t i2cError      = 0;  /* hi2c1.ErrorCode after the last failed attempt (4 = NACK) */
-volatile uint32_t i2cLastStatus = 0;  /* HAL status of the last failed dump read: 1 error, 2 busy, 3 timeout */
-volatile uint32_t audioBlocks   = 0;  /* counts up 1500 per second while SAI DMA is running       */
-volatile uint32_t saiRestarts   = 0;  /* times audio_watchdog had to restart the SAI              */
-volatile uint32_t saiErrorA     = 0;  /* hsai_BlockA1.ErrorCode at the last restart (TX)          */
-volatile uint32_t saiErrorB     = 0;  /* hsai_BlockB1.ErrorCode at the last restart (RX)          */
-volatile int32_t  inPeak        = 0;  /* peak |input| over the last second, 8388607 = full scale  */
-volatile int32_t  outPeak       = 0;  /* peak |output| sent to the DAC over the last second       */
-volatile uint32_t outputActive  = 0;  /* 1 = outPeak above -60 dBFS (firmware is sending signal)  */
-
-/* Codec register dump, indexed by register number (codecRegs[94] = R94).
- * Filled once after codec_init succeeds; set codecDumpRequest = 1 in the
- * debugger to read them again. Registers that fail to read stay 0xDEAD. */
-volatile uint16_t codecRegs[256];
-volatile uint32_t codecRegsFailed  = 0;  /* reads that failed in the last dump  */
-volatile uint32_t codecDumpRequest = 0;  /* set to 1 to refresh codecRegs       */
-volatile uint32_t codecDumps       = 0;  /* completed dumps                     */
-
-/* Register write from the debugger: set codecWriteReg and codecWriteVal,
- * then codecWriteRequest = 1. The write is followed by a fresh dump.
- * codecWriteResult: 0 = ok, 1 = write failed. */
-volatile uint32_t codecWriteReg     = 0;
-volatile uint32_t codecWriteVal     = 0;
-volatile uint32_t codecWriteRequest = 0;
-volatile uint32_t codecWriteResult  = 0;
-
-#define METER_BLOCKS       1500u                  /* 1 s of blocks per peak window */
-#define OUTPUT_ACTIVE_MIN  (8388607 / 1000)       /* -60 dBFS                      */
+// status for Live Watch
+volatile uint32_t codecReady    = 0;  ///< 1 = codec_init succeeded
+volatile int32_t  codecError    = 0;  ///< last codec_init result, negative = failed step
+volatile uint32_t codecAttempts = 0;  ///< codec_init calls so far
+volatile uint32_t i2cError      = 0;  ///< hi2c1.ErrorCode after the last failure, 4 = NACK
+volatile uint32_t audioBlocks   = 0;  ///< counts 1500 per second while audio runs
+volatile uint32_t saiRestarts   = 0;  ///< times audio_watchdog restarted the SAI
+volatile uint32_t saiErrorA     = 0;  ///< TX ErrorCode at the last restart
+volatile uint32_t saiErrorB     = 0;  ///< RX ErrorCode at the last restart
+volatile int32_t  inPeak        = 0;  ///< peak input over the last second, 8388607 = full scale
+volatile int32_t  outPeak       = 0;  ///< peak output over the last second
+volatile uint32_t outputActive  = 0;  ///< 1 = outPeak above -60 dBFS
 
 /* USER CODE END PV */
 
@@ -155,34 +135,32 @@ static void MX_TIM7_Init(void);
 /* USER CODE BEGIN PFP */
 
 static int  codec_init(void);
-static void codec_dump_regs(void);
-static HAL_StatusTypeDef codec_write(uint8_t reg, uint16_t val);
 static void mpu_dma_noncacheable(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+/// @brief applies the I2C noise filters
 static void i2c_apply_filters(void)
 {
     HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE);
     HAL_I2CEx_ConfigDigitalFilter(&hi2c1, I2C_DIGITAL_FILTER);
 }
 
-/* Bus recovery. If the codec lost track of the clock it may be holding SDA
- * low mid-byte. Take the pins back as plain GPIO, clock SCL until SDA is
- * released (at most 9 pulses), send a STOP, then re-initialise I2C1. */
+/// @brief frees a stuck bus: clocks SCL until the codec releases SDA, sends a STOP,
+/// then re-initialises I2C1
 static void i2c_bus_recover(void)
 {
     HAL_I2C_DeInit(&hi2c1);
 
-    GPIO_InitTypeDef g = {0};
-    g.Pin   = GPIO_PIN_6 | GPIO_PIN_7;           /* PB6 SCL, PB7 SDA */
-    g.Mode  = GPIO_MODE_OUTPUT_OD;
-    g.Pull  = GPIO_NOPULL;
-    g.Speed = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitTypeDef gpioConfig = {0};
+    gpioConfig.Pin   = GPIO_PIN_6 | GPIO_PIN_7;  // PB6 SCL, PB7 SDA
+    gpioConfig.Mode  = GPIO_MODE_OUTPUT_OD;
+    gpioConfig.Pull  = GPIO_NOPULL;
+    gpioConfig.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6 | GPIO_PIN_7, GPIO_PIN_SET);
-    HAL_GPIO_Init(GPIOB, &g);
+    HAL_GPIO_Init(GPIOB, &gpioConfig);
     HAL_Delay(1);
 
     for (int i = 0; i < 9 && HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_RESET; i++) {
@@ -192,34 +170,29 @@ static void i2c_bus_recover(void)
         HAL_Delay(1);
     }
 
-    /* STOP: SDA low -> high while SCL is high */
+    // STOP: SDA low to high while SCL is high
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
     HAL_Delay(1);
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
     HAL_Delay(1);
 
-    HAL_I2C_Init(&hi2c1);        /* MspInit puts the pins back on I2C1 */
+    HAL_I2C_Init(&hi2c1);
     i2c_apply_filters();
 }
 
-/* Start audio: the synchronous slave (RX) before the master (TX), which
- * generates BCLK/LRCLK for both. */
+/// @brief starts audio DMA: RX first, then TX, which generates the clocks for both
 static void audio_start(void)
 {
-    HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t *)dma.rx, 2 * HALF);
+    HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t *)audioBuffers.rx, 2 * HALF_WORDS);
 
-    /* RX takes its frame sync internally from TX. If RX starts part-way into
-     * TX's first frame it flags an early/late frame sync, and HAL's IRQ
-     * handler reacts by aborting the DMA, which silences audio for good.
-     * The hardware re-aligns on the next frame on its own, so these two
-     * interrupts are switched off; over/underrun reporting stays on. */
+    // a frame sync error at start-up makes HAL abort the DMA for good, and the
+    // hardware re-aligns by itself, so those interrupts stay off
     __HAL_SAI_DISABLE_IT(&hsai_BlockB1, SAI_IT_AFSDET | SAI_IT_LFSDET);
 
-    HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)dma.tx, 2 * HALF);
+    HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)audioBuffers.tx, 2 * HALF_WORDS);
 }
 
-/* If either SAI block has stopped (HAL aborted it after an error), restart
- * both from clean buffers. Call regularly from the main loop. */
+/// @brief restarts both SAI blocks if either has stopped. call regularly
 static void audio_watchdog(void)
 {
     if (hsai_BlockA1.State == HAL_SAI_STATE_BUSY_TX &&
@@ -230,7 +203,7 @@ static void audio_watchdog(void)
     saiErrorB = hsai_BlockB1.ErrorCode;
     HAL_SAI_DMAStop(&hsai_BlockA1);
     HAL_SAI_DMAStop(&hsai_BlockB1);
-    memset(&dma, 0, sizeof dma);
+    memset(&audioBuffers, 0, sizeof audioBuffers);
     audio_start();
 }
 /* USER CODE END 0 */
@@ -281,15 +254,13 @@ int main(void)
   Init_State();
   Init_Effects();
 
-  mpu_dma_noncacheable();         /* before touching the buffer */
-  memset(&dma, 0, sizeof dma);
+  mpu_dma_noncacheable();         // before touching the buffer
+  memset(&audioBuffers, 0, sizeof audioBuffers);
 
-  /* Flush-to-zero: decaying feedback tails must not run through slow
-   * denormal arithmetic. FPSCR bit 24 = FZ. */
+  // flush-to-zero, so decaying feedback tails avoid slow denormals
   __set_FPSCR(__get_FPSCR() | (1u << 24));
 
-  /* Start the audio clocks first: the codec needs MCLK to run its start-up
-   * sequence. It can take several attempts to come up, so keep retrying. */
+  // audio clocks first: the codec needs MCLK for its start-up sequence
   audio_start();
   for (;;) {
     codecAttempts++;
@@ -301,9 +272,8 @@ int main(void)
     HAL_Delay(CODEC_RETRY_MS);
   }
   codecReady = 1;
-  codec_dump_regs();
 
-  HAL_TIM_Base_Start_IT(&htim7);    /* 20 ms Tick */
+  HAL_TIM_Base_Start_IT(&htim7);    // 20 ms Tick
 
   /* USER CODE END 2 */
 
@@ -315,18 +285,6 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     audio_watchdog();
-    if (codecWriteRequest || codecDumpRequest) {
-      i2c_bus_recover();     /* clear any bus left stuck by an earlier failure */
-    }
-    if (codecWriteRequest) {
-      codecWriteResult = (codec_write((uint8_t)codecWriteReg, (uint16_t)codecWriteVal) == HAL_OK) ? 0u : 1u;
-      codecWriteRequest = 0;
-      codecDumpRequest = 1;
-    }
-    if (codecDumpRequest) {
-      codec_dump_regs();
-      codecDumpRequest = 0;
-    }
   }
   /* USER CODE END 3 */
 }
@@ -805,11 +763,12 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-/// @brief called every 20ms by TIM7 interrupt
+/// @brief called every 20 ms by the TIM7 interrupt
 static void Tick(void) {
     globalTick++;
 }
 
+/// @brief routes timer interrupts
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM7) {
@@ -817,251 +776,208 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     }
 }
 
-/* ------------------------------------------------------------------------ */
-/* WM8904 codec over I2C                                                    */
-/* ------------------------------------------------------------------------ */
+// WM8904 codec over I2C -------------------------------------------------------------
 
-static HAL_StatusTypeDef codec_write(uint8_t reg, uint16_t val)
+/// @brief writes a codec register, retrying on failure (a NACKed write did not take effect)
+static HAL_StatusTypeDef codec_write(uint8_t reg, uint16_t value)
 {
-    uint8_t b[2] = { (uint8_t)(val >> 8), (uint8_t)(val & 0xFF) };
-    HAL_StatusTypeDef st = HAL_ERROR;
-    /* a NACKed write did not take effect, so retrying it is safe */
+    uint8_t bytes[2] = { (uint8_t)(value >> 8), (uint8_t)(value & 0xFF) };
+    HAL_StatusTypeDef status = HAL_ERROR;
     for (int attempt = 0; attempt < CODEC_WRITE_TRIES; attempt++) {
-        st = HAL_I2C_Mem_Write(&hi2c1, WM8904_ADDR, reg, I2C_MEMADD_SIZE_8BIT, b, 2, 100);
-        if (st == HAL_OK) return HAL_OK;
+        status = HAL_I2C_Mem_Write(&hi2c1, WM8904_ADDR, reg, I2C_MEMADD_SIZE_8BIT, bytes, 2, 100);
+        if (status == HAL_OK) return HAL_OK;
         HAL_Delay(2);
     }
-    return st;
+    return status;
 }
 
-static HAL_StatusTypeDef codec_read(uint8_t reg, uint16_t *val)
+/// @brief reads a codec register
+static HAL_StatusTypeDef codec_read(uint8_t reg, uint16_t *value)
 {
-    uint8_t b[2];
-    HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, WM8904_ADDR, reg, I2C_MEMADD_SIZE_8BIT, b, 2, 100);
-    if (st == HAL_OK) *val = (uint16_t)((b[0] << 8) | b[1]);
-    return st;
+    uint8_t bytes[2];
+    HAL_StatusTypeDef status = HAL_I2C_Mem_Read(&hi2c1, WM8904_ADDR, reg, I2C_MEMADD_SIZE_8BIT, bytes, 2, 100);
+    if (status == HAL_OK) *value = (uint16_t)((bytes[0] << 8) | bytes[1]);
+    return status;
 }
 
-/* Read every register address into codecRegs. About 1 s at 10 kHz I2C. */
-static void codec_dump_regs(void)
+/// @brief changes only the masked bits of a codec register
+static HAL_StatusTypeDef codec_update(uint8_t reg, uint16_t mask, uint16_t value)
 {
-    uint32_t failed = 0;
-    for (int r = 0; r < 256; r++) {
-        uint16_t v;
-        HAL_StatusTypeDef st = HAL_ERROR;
-        for (int t = 0; t < CODEC_WRITE_TRIES && st != HAL_OK; t++) {
-            st = codec_read((uint8_t)r, &v);
-            if (st != HAL_OK) {
-                i2cLastStatus = st;
-                i2cError = hi2c1.ErrorCode;
-                i2c_bus_recover();
-            }
-        }
-        if (st == HAL_OK) {
-            codecRegs[r] = v;
-        } else {
-            codecRegs[r] = 0xDEAD;
-            failed++;
-        }
-    }
-    codecRegsFailed = failed;
-    codecDumps++;
+    uint16_t current;
+    HAL_StatusTypeDef status = codec_read(reg, &current);
+    if (status != HAL_OK) return status;
+    return codec_write(reg, (uint16_t)((current & ~mask) | (value & mask)));
 }
 
-static HAL_StatusTypeDef codec_update(uint8_t reg, uint16_t mask, uint16_t val)
-{
-    uint16_t v;
-    HAL_StatusTypeDef st = codec_read(reg, &v);
-    if (st != HAL_OK) return st;
-    return codec_write(reg, (uint16_t)((v & ~mask) | (val & mask)));
-}
-
-/* The control write sequencer blocks normal register access while it runs;
- * only the sequencer registers (R108-R112) and R0 stay accessible. */
+/// @brief waits for the write sequencer to finish. returns 0, or -1 on timeout
 static int wseq_wait_idle(uint32_t timeout_ms)
 {
-    uint32_t t0 = HAL_GetTick();
-    uint16_t v;
+    uint32_t startTick = HAL_GetTick();
+    uint16_t busyRegister;
     do {
-        if (codec_read(WM_R112_WSEQ4, &v) == HAL_OK && !(v & 1u)) {
-            HAL_Delay(WSEQ_SETTLE_MS);   /* margin in case BUSY was read before it set */
+        if (codec_read(WM_R112_WSEQ4, &busyRegister) == HAL_OK && !(busyRegister & 1u)) {
+            HAL_Delay(WSEQ_SETTLE_MS);   // BUSY may have been read before it set
             return 0;
         }
-    } while ((HAL_GetTick() - t0) < timeout_ms);
+    } while ((HAL_GetTick() - startTick) < timeout_ms);
     return -1;
 }
 
-/* Line output volume in dB, -57 .. +6 in 1 dB steps (code 57 = 0 dB).
- * Writing VU = 1 updates left and right together. Zero-cross is left off so
- * the change can never wait for a crossing that does not come. */
+/// @brief sets the line output volume, -57 to +6 dB, both channels. returns 0 on success
 static int codec_set_line_volume_db(int db)
 {
     if (db < -57) db = -57;
     if (db > 6)   db = 6;
-    uint16_t w = (uint16_t)((1u << 7) | (uint16_t)(57 + db));
-    if (codec_write(WM_R59_LINEOUTL, w) != HAL_OK) return -1;
-    if (codec_write(WM_R60_LINEOUTR, w) != HAL_OK) return -2;
+    // VU bit updates both channels together. code 57 = 0 dB
+    uint16_t volumeWord = (uint16_t)((1u << 7) | (uint16_t)(57 + db));
+    if (codec_write(WM_R59_LINEOUTL, volumeWord) != HAL_OK) return -1;
+    if (codec_write(WM_R60_LINEOUTR, volumeWord) != HAL_OK) return -2;
     return 0;
 }
 
-/* Headphone half of the datasheet shutdown sequence (Table 89, steps 26-27):
- * remove the output shorts' drive first, then disable the stages. The
- * outputs end up shorted to AGND, so the unused pins can float safely. */
+/// @brief shuts down the unused headphone outputs (datasheet table 89, steps 26-27).
+/// returns 0 on success
 static int hp_outputs_disable(void)
 {
-    if (codec_write(WM_R90_HP0, 0x0077) != HAL_OK) return -1;   /* HPL/R_RMV_SHORT = 0  */
+    if (codec_write(WM_R90_HP0, 0x0077) != HAL_OK) return -1;   // RMV_SHORT off
     HAL_Delay(1);
-    if (codec_write(WM_R90_HP0, 0x0000) != HAL_OK) return -2;   /* HPL/R ENA/DLY/OUTP=0 */
+    if (codec_write(WM_R90_HP0, 0x0000) != HAL_OK) return -2;   // stages off
     return 0;
 }
 
-/* Bias and VMID (the analog mid-rail reference, decoupled on VMIDC). The
- * start-up sequence did not bring VMID up on this board, so it is done here:
- * bias first, then VMID with the fast-start divider to charge the VMIDC cap,
- * then the normal divider. */
+/// @brief enables bias and VMID, which the start-up sequence leaves off on this board.
+/// returns 0 on success
 static int analog_bias_enable(void)
 {
-    if (codec_update(WM_R4_BIAS0, 0x0001u, 0x0001u) != HAL_OK) return -1;   /* BIAS_ENA                 */
+    if (codec_update(WM_R4_BIAS0, 0x0001u, 0x0001u) != HAL_OK) return -1;   // BIAS_ENA
     HAL_Delay(1);
-    if (codec_update(WM_R5_VMID0, 0x0047u, 0x0047u) != HAL_OK) return -2;   /* BUF_ENA, RES=11, ENA     */
-    HAL_Delay(50);                                                           /* charge VMIDC             */
-    if (codec_update(WM_R5_VMID0, 0x0006u, 0x0002u) != HAL_OK) return -3;   /* RES=01 normal            */
+    if (codec_update(WM_R5_VMID0, 0x0047u, 0x0047u) != HAL_OK) return -2;   // fast start
+    HAL_Delay(50);                                                           // charge VMIDC
+    if (codec_update(WM_R5_VMID0, 0x0006u, 0x0002u) != HAL_OK) return -3;   // normal divider
     return 0;
 }
 
-/* Line outputs, enabled explicitly instead of trusting the start-up
- * sequence. Order follows the datasheet output enable: clocks, charge pump,
- * DACs and output PGAs first, then the output stage in four steps, removing
- * the output short last so there is no pop. Every step only sets bits. */
+/// @brief enables the line outputs in datasheet order, removing the short last to avoid a pop.
+/// returns 0 on success
 static int line_outputs_enable(void)
 {
-    if (codec_update(WM_R22_CLK2, 0x0006u, 0x0006u) != HAL_OK) return -1;   /* CLK_SYS_ENA, CLK_DSP_ENA */
-    if (codec_update(WM_R98_CP0,  0x0001u, 0x0001u) != HAL_OK) return -2;   /* CP_ENA                   */
-    HAL_Delay(5);                                                            /* charge pump start-up     */
-    if (codec_update(WM_R18_PWR6, 0x000Cu, 0x000Cu) != HAL_OK) return -3;   /* DACL_ENA, DACR_ENA       */
-    if (codec_update(WM_R15_PWR3, 0x0003u, 0x0003u) != HAL_OK) return -4;   /* LINEOUTL/R_PGA_ENA       */
+    if (codec_update(WM_R22_CLK2, 0x0006u, 0x0006u) != HAL_OK) return -1;   // clocks
+    if (codec_update(WM_R98_CP0,  0x0001u, 0x0001u) != HAL_OK) return -2;   // charge pump
+    HAL_Delay(5);
+    if (codec_update(WM_R18_PWR6, 0x000Cu, 0x000Cu) != HAL_OK) return -3;   // DACs
+    if (codec_update(WM_R15_PWR3, 0x0003u, 0x0003u) != HAL_OK) return -4;   // output PGAs
 
-    if (codec_update(WM_R94_LINEOUT0, 0x0011u, 0x0011u) != HAL_OK) return -5;   /* ENA        */
+    if (codec_update(WM_R94_LINEOUT0, 0x0011u, 0x0011u) != HAL_OK) return -5;   // ENA
     HAL_Delay(1);
-    if (codec_update(WM_R94_LINEOUT0, 0x0022u, 0x0022u) != HAL_OK) return -6;   /* ENA_DLY    */
+    if (codec_update(WM_R94_LINEOUT0, 0x0022u, 0x0022u) != HAL_OK) return -6;   // ENA_DLY
     HAL_Delay(1);
-    if (codec_update(WM_R94_LINEOUT0, 0x0044u, 0x0044u) != HAL_OK) return -7;   /* ENA_OUTP   */
+    if (codec_update(WM_R94_LINEOUT0, 0x0044u, 0x0044u) != HAL_OK) return -7;   // ENA_OUTP
     HAL_Delay(1);
-    if (codec_update(WM_R94_LINEOUT0, 0x0088u, 0x0088u) != HAL_OK) return -8;   /* RMV_SHORT  */
+    if (codec_update(WM_R94_LINEOUT0, 0x0088u, 0x0088u) != HAL_OK) return -8;   // RMV_SHORT
     return 0;
 }
 
-/* Returns 0 on success, negative on failure. */
+/// @brief resets and configures the codec. returns 0, or a negative code for the failed step
 static int codec_init(void)
 {
-    uint16_t id = 0;
+    uint16_t chipId = 0;
 
-    /* 1. Reset and sanity-check the I2C link. */
+    // reset and check the link
     if (codec_write(WM_R0_ID_RESET, 0x0000) != HAL_OK) return -1;
     HAL_Delay(5);
-    if (codec_read(WM_R0_ID_RESET, &id) != HAL_OK || id != 0x8904) return -2;
+    if (codec_read(WM_R0_ID_RESET, &chipId) != HAL_OK || chipId != 0x8904) return -2;
 
-    /* 2. Clocks. R21 (256 x fs) and R25 (I2S, 24-bit, BCLK/LRCLK inputs)
-     *    already match this design at their reset defaults. */
-    if (codec_write(WM_R20_CLK0, 0x0000) != HAL_OK) return -3;              /* MCLK_DIV = 0 */
-    if (codec_update(WM_R22_CLK2, 1u << 2, 1u << 2) != HAL_OK) return -4;   /* CLK_SYS_ENA  */
+    // clocks. R21 (256 fs) and R25 (I2S, 24-bit) are right at reset
+    if (codec_write(WM_R20_CLK0, 0x0000) != HAL_OK) return -3;
+    if (codec_update(WM_R22_CLK2, 1u << 2, 1u << 2) != HAL_OK) return -4;
 
-    /* 3. Datasheet "Quick start-up (default sequence)": VMID, charge pump,
-     *    DACs, headphone and line output stages, DC servo. About 300 ms. */
-    if (codec_write(WM_R108_WSEQ0, 0x0100) != HAL_OK) return -5;            /* WSEQ_ENA     */
-    if (codec_write(WM_R111_WSEQ3, 0x0100) != HAL_OK) return -6;            /* start at 0   */
+    // datasheet default start-up sequence
+    if (codec_write(WM_R108_WSEQ0, 0x0100) != HAL_OK) return -5;
+    if (codec_write(WM_R111_WSEQ3, 0x0100) != HAL_OK) return -6;
     if (wseq_wait_idle(1000) != 0) return -7;
-    if (codec_write(WM_R33_DAC1, 0x0000) != HAL_OK) return -8;              /* unmute DACs  */
+    if (codec_write(WM_R33_DAC1, 0x0000) != HAL_OK) return -8;
 
     if (hp_outputs_disable()  != 0) return -9;
     if (analog_bias_enable()  != 0) return -10;
     if (line_outputs_enable() != 0) return -11;
 
-    /* 4. Input path: mono guitar on IN1L, single-ended, left channel only.
-     *    In single-ended mode the ADC signal is phase-inverted and carries
-     *    +6 dB of conversion gain, so 0 dBFS is 0.50 Vrms at LIN_VOL = 0 dB.
-     *    VERIFY: LIN_VOL = 00101 is the 0 dB reset gain. */
+    // input: IN1L single-ended, left channel only. this mode inverts the signal
+    // VERIFY: LIN_VOL = 00101 is the 0 dB reset gain
     if (codec_write(WM_R46_LIN_IP, 0x0004) != HAL_OK) return -12;
-    if (codec_update(WM_R12_PWR0, 1u << 1, 1u << 1) != HAL_OK) return -13;  /* INL_ENA      */
-    if (codec_update(WM_R18_PWR6, 1u << 1, 1u << 1) != HAL_OK) return -14;  /* ADCL_ENA     */
-    if (codec_update(WM_R44_LIN, 0x009Fu, 0x0005u) != HAL_OK) return -15;   /* unmute, 0 dB */
+    if (codec_update(WM_R12_PWR0, 1u << 1, 1u << 1) != HAL_OK) return -13;
+    if (codec_update(WM_R18_PWR6, 1u << 1, 1u << 1) != HAL_OK) return -14;
+    if (codec_update(WM_R44_LIN, 0x009Fu, 0x0005u) != HAL_OK) return -15;
 
-    /* 5. Line outputs: full scale is 1.0 Vrms (2.83 Vpp) at 0 dB. */
     if (codec_set_line_volume_db(0) != 0) return -16;
 
     return 0;
 }
 
-/* ------------------------------------------------------------------------ */
-/* DMA buffer MPU region and SAI callbacks                                  */
-/* ------------------------------------------------------------------------ */
+// audio DMA -------------------------------------------------------------
 
-/* Make the DMA block normal, NON-cacheable memory so the CPU and the SAI DMA
- * never see stale cache lines. Cortex-M7 MPU regions must be a power of two in
- * size and aligned to their size, which is why the block is exactly 1 KB.
- * VERIFY: region number 7 must not clash with a region CubeMX already set. */
+/// @brief makes the audio buffers non-cacheable so the CPU and DMA never see stale data.
+/// VERIFY: region 7 must not clash with a CubeMX region
 static void mpu_dma_noncacheable(void)
 {
-    MPU_Region_InitTypeDef r = {0};
+    MPU_Region_InitTypeDef region = {0};
 
     HAL_MPU_Disable();
-    r.Enable           = MPU_REGION_ENABLE;
-    r.Number           = MPU_REGION_NUMBER7;
-    r.BaseAddress      = (uint32_t)(uintptr_t)&dma;
-    r.Size             = MPU_REGION_SIZE_1KB;
-    r.SubRegionDisable = 0x00;
-    r.TypeExtField     = MPU_TEX_LEVEL1;               /* TEX=1, C=0, B=0: normal, non-cacheable */
-    r.AccessPermission = MPU_REGION_FULL_ACCESS;
-    r.DisableExec      = MPU_INSTRUCTION_ACCESS_DISABLE;
-    r.IsShareable      = MPU_ACCESS_SHAREABLE;
-    r.IsCacheable      = MPU_ACCESS_NOT_CACHEABLE;
-    r.IsBufferable     = MPU_ACCESS_NOT_BUFFERABLE;
-    HAL_MPU_ConfigRegion(&r);
+    region.Enable           = MPU_REGION_ENABLE;
+    region.Number           = MPU_REGION_NUMBER7;
+    region.BaseAddress      = (uint32_t)(uintptr_t)&audioBuffers;
+    region.Size             = MPU_REGION_SIZE_1KB;
+    region.SubRegionDisable = 0x00;
+    region.TypeExtField     = MPU_TEX_LEVEL1;
+    region.AccessPermission = MPU_REGION_FULL_ACCESS;
+    region.DisableExec      = MPU_INSTRUCTION_ACCESS_DISABLE;
+    region.IsShareable      = MPU_ACCESS_SHAREABLE;
+    region.IsCacheable      = MPU_ACCESS_NOT_CACHEABLE;
+    region.IsBufferable     = MPU_ACCESS_NOT_BUFFERABLE;
+    HAL_MPU_ConfigRegion(&region);
     HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
 }
 
-/* Input and output run on the same frame clock, so both RX callbacks drive
- * processing. When RX finishes half N, TX has just finished reading half N, so
- * that half is free to overwrite; it plays one half-buffer later. Total
- * input-to-output delay is about two blocks (2 x 32 / 48000 = 1.33 ms). */
-static inline int32_t abs_s24(int32_t w)
+/// @brief returns the magnitude of a codec word
+static inline int32_t abs_s24(int32_t word)
 {
-    int32_t v = ((int32_t)((uint32_t)w << 8)) >> 8;   /* sign-extend from bit 23 */
-    return v < 0 ? -v : v;
+    int32_t sample = ((int32_t)((uint32_t)word << 8)) >> 8;   // sign-extend from bit 23
+    return sample < 0 ? -sample : sample;
 }
 
-/* Process one half-buffer and update the status counters and peak meters. */
+/// @brief processes one half-buffer and updates the peak meters
 static void audio_block(const int32_t *in, int32_t *out)
 {
     static int32_t inMax, outMax;
-    static uint32_t count;
+    static uint32_t blockCount;
 
     dsp_block(in, out);
     audioBlocks++;
 
     for (int i = 0; i < FRAMES; i++) {
-        int32_t a = abs_s24(in[i * SLOTS]);
-        int32_t b = abs_s24(out[i * SLOTS]);
-        if (a > inMax)  inMax  = a;
-        if (b > outMax) outMax = b;
+        int32_t inLevel  = abs_s24(in[i * SLOTS]);
+        int32_t outLevel = abs_s24(out[i * SLOTS]);
+        if (inLevel > inMax)   inMax  = inLevel;
+        if (outLevel > outMax) outMax = outLevel;
     }
-    if (++count >= METER_BLOCKS) {
+    if (++blockCount >= METER_BLOCKS) {
         inPeak       = inMax;
         outPeak      = outMax;
         outputActive = (outMax > OUTPUT_ACTIVE_MIN);
         inMax = outMax = 0;
-        count = 0;
+        blockCount = 0;
     }
 }
 
+/// @brief processes the first half-buffer. TX has just finished reading that half
 void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef *hsai)
 {
-    if (hsai == &hsai_BlockB1) audio_block(&dma.rx[0], &dma.tx[0]);
+    if (hsai == &hsai_BlockB1) audio_block(&audioBuffers.rx[0], &audioBuffers.tx[0]);
 }
 
+/// @brief processes the second half-buffer
 void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef *hsai)
 {
-    if (hsai == &hsai_BlockB1) audio_block(&dma.rx[HALF], &dma.tx[HALF]);
+    if (hsai == &hsai_BlockB1) audio_block(&audioBuffers.rx[HALF_WORDS], &audioBuffers.tx[HALF_WORDS]);
 }
 
 /* USER CODE END 4 */

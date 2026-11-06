@@ -1,242 +1,61 @@
 #include "effects.h"
 #include "ioState.h"
-#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
-const float FLOAT_0_00 = 0.0f;
-const float FLOAT_0_05 = 0.05f;
-const float FLOAT_0_10 = 0.10f;
-const float FLOAT_0_15 = 0.15f;
-const float FLOAT_0_20 = 0.20f;
-const float FLOAT_0_25 = 0.25f;
-const float FLOAT_0_30 = 0.30f;
-const float FLOAT_0_35 = 0.35f;
-const float FLOAT_0_40 = 0.40f;
-const float FLOAT_0_45 = 0.45f;
-const float FLOAT_0_50 = 0.50f;
-const float FLOAT_0_55 = 0.55f;
-const float FLOAT_0_60 = 0.60f;
-const float FLOAT_0_65 = 0.65f;
-const float FLOAT_0_70 = 0.70f;
-const float FLOAT_0_75 = 0.75f;
-const float FLOAT_0_80 = 0.80f;
-const float FLOAT_0_85 = 0.85f;
-const float FLOAT_0_90 = 0.90f;
-const float FLOAT_0_95 = 0.95f;
-const float FLOAT_1_00 = 1.0f;
-
 // effect parameters -------------------------------------------------------------
-// every config points at a value from 0 to 1 (a pot or a FLOAT_ constant)
 
-/// @brief scale applied onto the dry -> wet conversion into delay
-const volatile float* configDelayStrength = &FLOAT_0_50;
+/// @brief points a config at a constant. every config is 0 to 1: a pot or FIXED()
+#define FIXED(x) (&(const float){ x })
 
-/// @brief length between delay replaying
+/// @brief level sent into the delay line
+const volatile float* configDelayStrength = FIXED(0.50f);
+
+/// @brief time between repeats
 const volatile float* configDelayLength = &pots[0];
 
-const volatile float* configDelaySustain = &FLOAT_0_50;
+/// @brief how much of each repeat feeds back
+const volatile float* configDelaySustain = FIXED(0.50f);
 
 /// @brief brightness of the repeats, 0 = dark, 1 = bright
-const volatile float* configDelayTone = &FLOAT_0_50;
+const volatile float* configDelayTone = FIXED(0.50f);
 
-/// @brief level of the repeats added on top of the chorus output
+/// @brief level of the repeats in the output
 const volatile float* configDelayMix = &pots[1];
 
-const volatile float* configChorusModulationScale = &FLOAT_0_20;
+/// @brief chorus LFO depth
+const volatile float* configChorusModulationScale = FIXED(0.20f);
 
-const volatile float* configChorusModulationSpeed = &FLOAT_0_50;
+/// @brief chorus LFO rate
+const volatile float* configChorusModulationSpeed = FIXED(0.50f);
 
-const volatile float* configChorusFeedbackStrength = &FLOAT_0_20;
+/// @brief crossfeed between the chorus lines
+const volatile float* configChorusFeedbackStrength = FIXED(0.20f);
 
-/// @brief centre delay of both chorus lines, also the time between feedback passes
-const volatile float* configChorusDelay = &FLOAT_0_50;
+/// @brief centre delay of the chorus lines, also the time between feedback passes
+const volatile float* configChorusDelay = FIXED(0.50f);
 
-/// @brief dry -> chorus crossfade, 0.5 = classic chorus
+/// @brief dry to chorus crossfade, 0.5 = classic chorus
 const volatile float* configChorusMix = &pots[2];
 
-/// @brief STEREO_PANLEFT / STEREO_PANRIGHT: how far each repeat steps towards the side
-const volatile float* configPanSpeed = &FLOAT_0_50;
+/// @brief pan modes: how far each repeat steps towards the side
+const volatile float* configPanSpeed = FIXED(0.50f);
 
-// code for effects module -------------------------------------------------------------
+// effects module -------------------------------------------------------------
 
-__attribute__((section(".delay_ram"), aligned(32))) static float   dly[DE_LEN];
-__attribute__((section(".delay_ram"), aligned(32))) static uint8_t dly_age[DE_LEN];
-
-static float chL[CH_LEN];
-static float chR[CH_LEN];
-
-/* ------------------------------------------------------------------------ */
-/* DSP state                                                                */
-/* ------------------------------------------------------------------------ */
-typedef struct { float v, dv; } ramp_t;
-
-static inline void ramp_set(ramp_t *r, float target)
-{
-    r->dv = (target - r->v) * (1.0f / (float)FRAMES);
-}
-
-static inline float ramp_next(ramp_t *r)
-{
-    r->v += r->dv;
-    return r->v;
-}
-
-/* Control values in DSP units, converted from the 0..1 configs. */
-typedef struct {
-    float dly;        /* delay time, samples                               */
-    float fb;         /* delay feedback, 0 .. DE_MAX_SUSTAIN               */
-    float send;       /* level into the delay line, 0 .. 1                 */
-    float tone;       /* repeat brightness, 0 .. 1                         */
-    float dmix;       /* repeat level, 0 .. 1                              */
-    float dep;        /* chorus depth, 0 .. 1                              */
-    float rate;       /* chorus LFO, Hz                                    */
-    float xf;         /* chorus crossfeed, 0 .. CH_XF_MAX                  */
-    float chc;        /* chorus centre delay, samples                      */
-    float cmix;       /* chorus dry/wet, 0 .. 1                            */
-    float pan;        /* pan step per repeat, 0 .. PAN_STEP_MAX            */
-} ctrl_t;
-
-static struct {
-    uint32_t cw;                         /* chorus write index                  */
-    uint32_t dw;                         /* delay write index                   */
-    float    lfo;                        /* chorus LFO phase, 0 .. 1            */
-    float    fb_lp;                      /* feedback low-pass state             */
-    float    dc_x1, dc_y1;               /* input DC blocker state              */
-
-    /* smoothed control values (updated once per block) */
-    ctrl_t   s;
-
-    /* per-sample linear ramps toward those values */
-    ramp_t r_dly, r_fb, r_send, r_dmix, r_cmix, r_xf, r_cl, r_cr;
-} st;
-
-#define SM_FAST   0.15f     /* block-rate smoothing for level-type controls     */
-#define SM_SLOW   0.01f     /* delay time glide, about 65 ms: tape-like pitch bend */
-#define DC_R      0.9987f   /* input DC blocker, about 10 Hz corner at 48 kHz    */
-
-static inline float clampf(float x, float lo, float hi)
-{
-    return x < lo ? lo : (x > hi ? hi : x);
-}
-
-static inline float read_config(const volatile float *cfg)
-{
-    return clampf(*cfg, 0.0f, 1.0f);
-}
-
-/* Stereo mode actually in use: a mono output connection forces mono. */
-static inline stereo_state_t active_stereo_mode(void)
-{
-    return (ioState == IO_STATE_ENABLED_MONO) ? STEREO_DISABLED : stereoState;
-}
-
-/* Snapshot every config and map it to DSP units. Called once per block. */
-static void read_configs(ctrl_t *c, stereo_state_t mode)
-{
-    c->dly  = DE_MIN_SAMPLES + (DE_MAX_SAMPLES - DE_MIN_SAMPLES) * read_config(configDelayLength);
-    c->fb   = DE_MAX_SUSTAIN * read_config(configDelaySustain);
-    c->send = read_config(configDelayStrength);
-    c->tone = read_config(configDelayTone);
-    c->dmix = read_config(configDelayMix);
-    c->dep  = read_config(configChorusModulationScale);
-    c->rate = CH_RATE_MIN * powf(CH_RATE_MAX / CH_RATE_MIN, read_config(configChorusModulationSpeed));
-    c->xf   = CH_XF_MAX * read_config(configChorusFeedbackStrength);
-    c->chc  = CH_DELAY_MIN + (CH_DELAY_MAX - CH_DELAY_MIN) * read_config(configChorusDelay);
-    c->cmix = read_config(configChorusMix);
-    c->pan  = PAN_STEP_MAX * read_config(configPanSpeed);
-
-    /* ping-pong loops through the line at twice the delay time */
-    if (mode == STEREO_PINGPONG) c->dly = fminf(c->dly, 0.5f * DE_MAX_SAMPLES);
-}
-
-/* VERIFY: this assumes the 24-bit sample sits in the LOW 24 bits of each
- * 32-bit word. Check with a loopback test. If the level is wrong by a factor
- * of 256, the data is left-aligned: remove the shifts here. */
-static inline float s24_to_f(int32_t w)
-{
-    /* sign-extend from bit 23; the shift goes through unsigned because
-     * left-shifting a negative signed value is undefined in C */
-    return (float)(((int32_t)((uint32_t)w << 8)) >> 8) * (1.0f / 8388608.0f);
-}
-
-static inline int32_t f_to_s24(float x)
-{
-    if (x > 0.999999f)  x = 0.999999f;
-    if (x < -1.0f)      x = -1.0f;
-    return (int32_t)(x * 8388607.0f);
-}
-
-/* Linear-interpolated read, d samples behind write index w (d >= 1). */
-static inline float ch_read(const float *b, uint32_t w, float d)
-{
-    float rp = (float)w - d;
-    if (rp < 0.0f)              rp += (float)CH_LEN;
-    if (rp >= (float)CH_LEN)    rp -= (float)CH_LEN;
-    uint32_t i0 = (uint32_t)rp;
-    uint32_t i1 = (i0 + 1u) & CH_MASK;
-    float fr = rp - (float)i0;
-    return b[i0] + fr * (b[i1] - b[i0]);
-}
-
-/* Delay-line read. Returns the interpolated sample and, if age_out is not
- * null, the interpolated recency byte of the two neighbouring samples. */
-static inline float dl_read(uint32_t w, float d, float *age_out)
-{
-    float rp = (float)w - d;
-    if (rp < 0.0f)                  rp += (float)DE_LEN;
-    if (rp >= (float)DE_LEN)        rp -= (float)DE_LEN;
-    uint32_t i0 = (uint32_t)rp;
-    uint32_t i1 = (i0 + 1u == DE_LEN) ? 0u : i0 + 1u;
-    float fr = rp - (float)i0;
-    if (age_out) {
-        float a0 = (float)dly_age[i0];
-        float a1 = (float)dly_age[i1];
-        *age_out = a0 + fr * (a1 - a0);
-    }
-    return dly[i0] + fr * (dly[i1] - dly[i0]);
-}
+/// @brief delay line audio
+__attribute__((section(".delay_ram"), aligned(32))) static float delayLine[DELAY_LENGTH];
+/// @brief feedback passes each delay sample has been through
+__attribute__((section(".delay_ram"), aligned(32))) static uint8_t delayAge[DELAY_LENGTH];
 
 void Init_Effects(void)
 {
-    memset(chL, 0, sizeof chL);
-    memset(chR, 0, sizeof chR);
-    memset(dly, 0, sizeof dly);
-    memset(dly_age, 0, sizeof dly_age);
-    memset(&st, 0, sizeof st);
-
-    read_configs(&st.s, active_stereo_mode());
-
-    /* Start the ramps at their targets so the first block does not glide. */
-    st.r_dly.v  = st.s.dly;
-    st.r_fb.v   = st.s.fb;
-    st.r_send.v = st.s.send;
-    st.r_dmix.v = st.s.dmix;
-    st.r_cmix.v = st.s.cmix;
-    st.r_xf.v   = st.s.xf;
-    st.r_cl.v   = st.s.chc;
-    st.r_cr.v   = st.s.chc;
+    // .delay_ram is NOLOAD, so start-up code does not clear it
+    memset(delayLine, 0, sizeof delayLine);
+    memset(delayAge, 0, sizeof delayAge);
 }
 
-#if DSP_TEST_TONE
-#define TONE_HZ          1000.0f
-#define TONE_LEVEL       0.25f        /* -12 dBFS */
-
-/* triangle on both outputs, ignores the input */
-void dsp_block(const int32_t *in, int32_t *out)
-{
-    static float phase;
-    (void)in;
-    for (int i = 0; i < FRAMES; i++) {
-        int32_t s = f_to_s24(TONE_LEVEL * (4.0f * fabsf(phase - 0.5f) - 1.0f));
-        phase += TONE_HZ / SAMPLE_SPEED;
-        if (phase >= 1.0f) phase -= 1.0f;
-        out[i * SLOTS + 0] = s;
-        out[i * SLOTS + 1] = s;
-    }
-}
-#elif DSP_PASSTHROUGH
-/* left input slot copied untouched to both outputs */
+#if DSP_PASSTHROUGH
 void dsp_block(const int32_t *in, int32_t *out)
 {
     for (int i = 0; i < FRAMES; i++) {
@@ -245,144 +64,208 @@ void dsp_block(const int32_t *in, int32_t *out)
     }
 }
 #else
-/* One block: FRAMES samples. Mono in (left slot), stereo out. */
+
+/// @brief block-rate smoothing for levels
+#define SMOOTH_FAST 0.15f
+/// @brief block-rate smoothing for delay times, about 65 ms glide
+#define SMOOTH_SLOW 0.01f
+/// @brief input DC blocker pole, about 10 Hz at 48 kHz
+#define DC_BLOCK_POLE 0.9987f
+
+/// @brief a control moving linearly from sample to sample within a block
+typedef struct {
+    float smoothed;  ///< block-rate value. kept apart from value: tiny steps round away at long delays
+    float value;     ///< current per-sample value
+    float step;      ///< change per sample
+} ramp_t;
+
+/// @brief chorus line audio
+static float chorusLineLeft[CHORUS_LENGTH];
+static float chorusLineRight[CHORUS_LENGTH];
+
+/// @brief DSP state carried between blocks
+static struct {
+    uint32_t chorusWriteIndex;
+    uint32_t delayWriteIndex;
+    float    lfoPhase;          ///< 0 to 1
+    float    feedbackLowpass;   ///< repeat low-pass state
+    float    dcInputPrevious;   ///< DC blocker state
+    float    dcOutputPrevious;  ///< DC blocker state
+    bool     started;           ///< false until the first block has run
+
+    // smoothed once per block
+    float    chorusCentre;      ///< samples
+    float    delayTone;         ///< 0 to 1
+    float    chorusDepth;       ///< 0 to 1
+    float    chorusRate;        ///< Hz
+    float    panStep;           ///< position change per repeat
+
+    // ramped per sample
+    ramp_t   delayTime;         ///< samples
+    ramp_t   delayFeedback;
+    ramp_t   delaySend;
+    ramp_t   delayMix;
+    ramp_t   chorusMix;
+    ramp_t   chorusCrossfeed;
+    ramp_t   chorusDelayLeft;   ///< samples
+    ramp_t   chorusDelayRight;  ///< samples
+} dsp;
+
+/// @brief smooths the ramp towards target by fraction k and sets its step for this block
+static inline void ramp_to(ramp_t *ramp, float target, float k)
+{
+    ramp->smoothed += k * (target - ramp->smoothed);
+    ramp->step = (ramp->smoothed - ramp->value) * (1.0f / (float)FRAMES);
+}
+
+/// @brief advances the ramp one sample and returns its value
+static inline float ramp_next(ramp_t *ramp)
+{
+    ramp->value += ramp->step;
+    return ramp->value;
+}
+
+/// @brief limits x to the range lo to hi
+static inline float clampf(float x, float lo, float hi)
+{
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+
+/// @brief converts a codec word to float, -1 to 1
+/// VERIFY: assumes the sample is in the low 24 bits of the word
+static inline float s24_to_float(int32_t word)
+{
+    // shift through unsigned: left-shifting a negative value is undefined
+    return (float)(((int32_t)((uint32_t)word << 8)) >> 8) * (1.0f / 8388608.0f);
+}
+
+/// @brief converts a float to a codec word, clipping at full scale
+static inline int32_t float_to_s24(float x)
+{
+    if (x > 0.999999f)  x = 0.999999f;
+    if (x < -1.0f)      x = -1.0f;
+    return (int32_t)(x * 8388607.0f);
+}
+
+/// @brief reads a line with linear interpolation, delay samples behind writeIndex.
+/// if age is not null, also returns the interpolated age in ageOut
+static inline float line_read(const float *line, uint32_t length, uint32_t writeIndex, float delay,
+                              const uint8_t *age, float *ageOut)
+{
+    float position = (float)writeIndex - delay;
+    if (position < 0.0f)            position += (float)length;
+    if (position >= (float)length)  position -= (float)length;
+    uint32_t indexBelow = (uint32_t)position;
+    uint32_t indexAbove = (indexBelow + 1u == length) ? 0u : indexBelow + 1u;
+    float fraction = position - (float)indexBelow;
+    if (age) {
+        float ageBelow = (float)age[indexBelow];
+        float ageAbove = (float)age[indexAbove];
+        *ageOut = ageBelow + fraction * (ageAbove - ageBelow);
+    }
+    return line[indexBelow] + fraction * (line[indexAbove] - line[indexBelow]);
+}
+
 void dsp_block(const int32_t *in, int32_t *out)
 {
-    /* ---- block-rate control: snapshot configs, smooth, set up ramps ---- */
-    stereo_state_t mode = active_stereo_mode();
-    ctrl_t t;
-    read_configs(&t, mode);
+    // a mono output connection forces mono
+    stereo_state_t mode = (ioState == IO_STATE_ENABLED_MONO) ? STEREO_DISABLED : stereoState;
 
-    st.s.dly  += SM_SLOW * (t.dly  - st.s.dly);
-    st.s.chc  += SM_SLOW * (t.chc  - st.s.chc);
-    st.s.fb   += SM_FAST * (t.fb   - st.s.fb);
-    st.s.send += SM_FAST * (t.send - st.s.send);
-    st.s.tone += SM_FAST * (t.tone - st.s.tone);
-    st.s.dmix += SM_FAST * (t.dmix - st.s.dmix);
-    st.s.dep  += SM_FAST * (t.dep  - st.s.dep);
-    st.s.rate += SM_FAST * (t.rate - st.s.rate);
-    st.s.xf   += SM_FAST * (t.xf   - st.s.xf);
-    st.s.cmix += SM_FAST * (t.cmix - st.s.cmix);
-    st.s.pan  += SM_FAST * (t.pan  - st.s.pan);
+    // the first block jumps to the knob positions
+    float smoothSlow = dsp.started ? SMOOTH_SLOW : 1.0f;
+    float smoothFast = dsp.started ? SMOOTH_FAST : 1.0f;
+    dsp.started = true;
 
-    ramp_set(&st.r_dly,  st.s.dly);
-    ramp_set(&st.r_fb,   st.s.fb);
-    ramp_set(&st.r_send, st.s.send);
-    ramp_set(&st.r_dmix, st.s.dmix);
-    ramp_set(&st.r_cmix, st.s.cmix);
-    ramp_set(&st.r_xf,   st.s.xf);
+    float delayTarget = DELAY_MIN_SAMPLES + (DELAY_MAX_SAMPLES - DELAY_MIN_SAMPLES) * *configDelayLength;
+    // ping-pong reads at twice the delay time
+    if (mode == STEREO_PINGPONG) delayTarget = fminf(delayTarget, 0.5f * DELAY_MAX_SAMPLES);
 
-    /* Chorus LFO: one sine per channel per block, ramped linearly inside the
-     * block. 90 degrees apart gives the stereo spread. */
-    st.lfo += st.s.rate * ((float)FRAMES / SAMPLE_SPEED);
-    if (st.lfo >= 1.0f) st.lfo -= 1.0f;
-    float depth = st.s.dep * CH_DEPTH_MAX;
-    float ph    = 2.0f * PI_F * st.lfo;
-    ramp_set(&st.r_cl, st.s.chc + depth * sinf(ph));
-    ramp_set(&st.r_cr, st.s.chc + depth * sinf(ph + 0.5f * PI_F));
+    ramp_to(&dsp.delayTime,       delayTarget, smoothSlow);
+    ramp_to(&dsp.delayFeedback,   DELAY_MAX_FEEDBACK * *configDelaySustain, smoothFast);
+    ramp_to(&dsp.delaySend,       *configDelayStrength, smoothFast);
+    ramp_to(&dsp.delayMix,        *configDelayMix, smoothFast);
+    ramp_to(&dsp.chorusMix,       *configChorusMix, smoothFast);
+    ramp_to(&dsp.chorusCrossfeed, CHORUS_CROSSFEED_MAX * *configChorusFeedbackStrength, smoothFast);
 
-    /* Feedback low-pass: tone 0..1 -> 800 Hz .. 8 kHz one-pole. */
-    float fc      = DE_TONE_MIN_HZ * powf(DE_TONE_RATIO, st.s.tone);
-    float alpha_b = 1.0f - expf(-2.0f * PI_F * fc / SAMPLE_SPEED);
-    float pan     = st.s.pan;
+    dsp.chorusCentre += smoothSlow * (CHORUS_DELAY_MIN + (CHORUS_DELAY_MAX - CHORUS_DELAY_MIN) * *configChorusDelay - dsp.chorusCentre);
+    dsp.delayTone    += smoothFast * (*configDelayTone - dsp.delayTone);
+    dsp.chorusDepth  += smoothFast * (*configChorusModulationScale - dsp.chorusDepth);
+    dsp.chorusRate   += smoothFast * (CHORUS_RATE_MIN * powf(CHORUS_RATE_MAX / CHORUS_RATE_MIN, *configChorusModulationSpeed) - dsp.chorusRate);
+    dsp.panStep      += smoothFast * (PAN_STEP_MAX * *configPanSpeed - dsp.panStep);
 
-    uint32_t cw = st.cw;
-    uint32_t dw = st.dw;
+    // chorus LFO: updated per block, channels 90 degrees apart for stereo spread
+    dsp.lfoPhase += dsp.chorusRate * ((float)FRAMES / SAMPLE_SPEED);
+    if (dsp.lfoPhase >= 1.0f) dsp.lfoPhase -= 1.0f;
+    float depthSamples = dsp.chorusDepth * CHORUS_DEPTH_MAX;
+    float lfoAngle     = 2.0f * PI_F * dsp.lfoPhase;
+    ramp_to(&dsp.chorusDelayLeft,  dsp.chorusCentre + depthSamples * sinf(lfoAngle), 1.0f);
+    ramp_to(&dsp.chorusDelayRight, dsp.chorusCentre + depthSamples * sinf(lfoAngle + 0.5f * PI_F), 1.0f);
+
+    float toneCutoffHz = DELAY_TONE_MIN_HZ * powf(DELAY_TONE_RATIO, dsp.delayTone);
+    float toneCoeff    = 1.0f - expf(-2.0f * PI_F * toneCutoffHz / SAMPLE_SPEED);
 
     for (int i = 0; i < FRAMES; i++) {
-        float dly_t = ramp_next(&st.r_dly);
-        float fb    = ramp_next(&st.r_fb);
-        float send  = ramp_next(&st.r_send);
-        float dmix  = ramp_next(&st.r_dmix);
-        float cmix  = ramp_next(&st.r_cmix);
-        float xf    = ramp_next(&st.r_xf);
-        float dcl   = ramp_next(&st.r_cl);
-        float dcr   = ramp_next(&st.r_cr);
+        float delayTime        = ramp_next(&dsp.delayTime);
+        float delayFeedback    = ramp_next(&dsp.delayFeedback);
+        float delaySend        = ramp_next(&dsp.delaySend);
+        float delayMix         = ramp_next(&dsp.delayMix);
+        float chorusMix        = ramp_next(&dsp.chorusMix);
+        float chorusCrossfeed  = ramp_next(&dsp.chorusCrossfeed);
+        float chorusDelayLeft  = ramp_next(&dsp.chorusDelayLeft);
+        float chorusDelayRight = ramp_next(&dsp.chorusDelayRight);
 
-        /* input: 24-bit -> float, undo the inversion, block DC so it cannot
-         * build up inside the feedback loop */
-        float raw = s24_to_f(in[i * SLOTS]);
-#if INPUT_INVERT
-        raw = -raw;
-#endif
-        float x = raw - st.dc_x1 + DC_R * st.dc_y1;
-        st.dc_x1 = raw;
-        st.dc_y1 = x;
+        // IN1L single-ended inverts the signal. DC must not build up in the feedback
+        float raw = -s24_to_float(in[i * SLOTS]);
+        float input = raw - dsp.dcInputPrevious + DC_BLOCK_POLE * dsp.dcOutputPrevious;
+        dsp.dcInputPrevious = raw;
+        dsp.dcOutputPrevious = input;
 
-        /* ---- chorus: two lines with crossfeed. Reads happen before the
-         * writes, so the crossfeed uses this sample's outputs with no loop. */
-        float cl = ch_read(chL, cw, dcl);
-        float cr = ch_read(chR, cw, dcr);
-        chL[cw] = x + xf * cr;
-        chR[cw] = x + xf * cl;
-        cw = (cw + 1u) & CH_MASK;
+        // chorus: two lines, each feeding the other
+        float chorusLeft  = line_read(chorusLineLeft, CHORUS_LENGTH, dsp.chorusWriteIndex, chorusDelayLeft, NULL, NULL);
+        float chorusRight = line_read(chorusLineRight, CHORUS_LENGTH, dsp.chorusWriteIndex, chorusDelayRight, NULL, NULL);
+        chorusLineLeft[dsp.chorusWriteIndex]  = input + chorusCrossfeed * chorusRight;
+        chorusLineRight[dsp.chorusWriteIndex] = input + chorusCrossfeed * chorusLeft;
+        dsp.chorusWriteIndex = (dsp.chorusWriteIndex + 1u == CHORUS_LENGTH) ? 0u : dsp.chorusWriteIndex + 1u;
 
         if (mode == STEREO_DISABLED) {
-            cl = cr = 0.5f * (cl + cr);
+            chorusLeft = chorusRight = 0.5f * (chorusLeft + chorusRight);
         }
-        float sl = x + cmix * (cl - x);      /* (1-mix)*dry + mix*chorus */
-        float sr = x + cmix * (cr - x);
+        float mixedLeft  = input + chorusMix * (chorusLeft - input);
+        float mixedRight = input + chorusMix * (chorusRight - input);
 
-        /* ---- delay: one line. Every mode reads tap_a at the delay time;
-         * ping-pong also reads tap_b at twice that, and feeds back from
-         * tap_b so repeats land L (d), R (2d), L (3d), R (4d), ... */
-        float age_a, age_b;
-        float tap_a = dl_read(dw, dly_t, &age_a);
-        float tap_b = 0.0f;
-        float fb_tap, fb_age;
+        // delay: ping-pong feeds back from the long tap so repeats land L, R, L, R
+        float ageShort;
+        float tapShort    = line_read(delayLine, DELAY_LENGTH, dsp.delayWriteIndex, delayTime, delayAge, &ageShort);
+        float tapLong     = 0.0f;
+        float feedbackTap = tapShort;
+        float feedbackAge = ageShort;
         if (mode == STEREO_PINGPONG) {
-            tap_b  = dl_read(dw, 2.0f * dly_t, &age_b);
-            fb_tap = tap_b;
-            fb_age = age_b;
-        } else {
-            fb_tap = tap_a;
-            fb_age = age_a;
+            tapLong     = line_read(delayLine, DELAY_LENGTH, dsp.delayWriteIndex, 2.0f * delayTime, delayAge, &feedbackAge);
+            feedbackTap = tapLong;
         }
 
-        float alpha = alpha_b;
-#if RECENCY_DARKEN
-        alpha *= 1.0f - RECENCY_MAXDARK * clampf(fb_age * (1.0f / RECENCY_FULL), 0.0f, 1.0f);
-#endif
-        st.fb_lp += alpha * (fb_tap - st.fb_lp);
-        float fbs   = fb * st.fb_lp;
-        float dmono = send * 0.5f * (sl + sr);
+        // older repeats get darker than the tone setting
+        float lowpassCoeff = toneCoeff * (1.0f - RECENCY_MAXDARK * clampf(feedbackAge * (1.0f / RECENCY_FULL), 0.0f, 1.0f));
+        dsp.feedbackLowpass += lowpassCoeff * (feedbackTap - dsp.feedbackLowpass);
+        float feedbackSample = delayFeedback * dsp.feedbackLowpass;
+        float delayInput     = delaySend * 0.5f * (mixedLeft + mixedRight);
 
-        /* recency of the sample about to be written: magnitude-weighted mean
-         * of the dry part (age 0) and the repeat (its age + 1) */
-        float den = fabsf(dmono) + fabsf(fbs);
-        float age = (den > 1e-9f) ? fabsf(fbs) * (fb_age + 1.0f) / den : 0.0f;
-        age += 0.5f;
-        dly[dw]     = dmono + fbs;
-        dly_age[dw] = (uint8_t)(age > 255.0f ? 255.0f : age);
-        dw = (dw + 1u == DE_LEN) ? 0u : dw + 1u;
+        // age of the new sample: magnitude-weighted mean of dry (0) and repeat (its age + 1)
+        float magnitudeSum = fabsf(delayInput) + fabsf(feedbackSample);
+        float writeAge = (magnitudeSum > 1e-9f) ? fabsf(feedbackSample) * (feedbackAge + 1.0f) / magnitudeSum : 0.0f;
+        writeAge += 0.5f;
+        delayLine[dsp.delayWriteIndex] = delayInput + feedbackSample;
+        delayAge[dsp.delayWriteIndex]  = (uint8_t)(writeAge > 255.0f ? 255.0f : writeAge);
+        dsp.delayWriteIndex = (dsp.delayWriteIndex + 1u == DELAY_LENGTH) ? 0u : dsp.delayWriteIndex + 1u;
 
-        /* ---- place the repeats in the stereo field ---- */
-        float wl, wr;
-        switch (mode) {
-        case STEREO_PINGPONG:
-            wl = tap_a;
-            wr = tap_b;
-            break;
-        case STEREO_PANLEFT:
-        case STEREO_PANRIGHT: {
-            /* balance law: near side stays at unity, far side fades out
-             * as the repeat ages */
-            float far = 1.0f - clampf(age_a * pan, 0.0f, 1.0f);
-            wl = (mode == STEREO_PANLEFT) ? tap_a : far * tap_a;
-            wr = (mode == STEREO_PANLEFT) ? far * tap_a : tap_a;
-            break;
-        }
-        case STEREO_DISABLED:
-        default:
-            wl = wr = tap_a;
-            break;
-        }
+        // pan modes: near side stays at unity, far side fades as the repeat ages
+        float farGain     = 1.0f - clampf(ageShort * dsp.panStep, 0.0f, 1.0f);
+        float repeatLeft  = (mode == STEREO_PANRIGHT) ? farGain * tapShort : tapShort;
+        float repeatRight = (mode == STEREO_PINGPONG) ? tapLong
+                          : (mode == STEREO_PANLEFT)  ? farGain * tapShort : tapShort;
 
-        out[i * SLOTS + 0] = f_to_s24(sl + dmix * wl);
-        out[i * SLOTS + 1] = f_to_s24(sr + dmix * wr);
+        out[i * SLOTS + 0] = float_to_s24(mixedLeft + delayMix * repeatLeft);
+        out[i * SLOTS + 1] = float_to_s24(mixedRight + delayMix * repeatRight);
     }
-
-    st.cw = cw;
-    st.dw = dw;
 }
-#endif /* DSP_TEST_TONE, DSP_PASSTHROUGH */
+#endif // DSP_PASSTHROUGH

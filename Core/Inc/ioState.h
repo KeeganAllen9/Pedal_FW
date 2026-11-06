@@ -6,6 +6,7 @@
 
 #define LINPOT_COUNT 6
 
+/// @brief which jacks are connected
 typedef enum io_state_t {
     IO_STATE_DISABLED = 0x00,
     IO_STATE_ENABLED_NO_OUTPUT = 0x01,
@@ -19,27 +20,29 @@ typedef enum stereo_state_t {
     STEREO_DISABLED = 0x00,
     /// @brief repeats alternate left, right, left, ...
     STEREO_PINGPONG = 0x01,
-    /// @brief first repeat is centred, each later repeat steps further left (step size = pan speed)
+    /// @brief first repeat is centred, each later repeat steps further left
     STEREO_PANLEFT = 0x02,
-    /// @brief first repeat is centred, each later repeat steps further right (step size = pan speed)
+    /// @brief first repeat is centred, each later repeat steps further right
     STEREO_PANRIGHT = 0x03
 } stereo_state_t;
 
-/// @brief incremented every 20ms by main
+/// @brief incremented every 20 ms by main
 extern volatile uint32_t globalTick;
+/// @brief current jack connections
 extern volatile io_state_t ioState;
+/// @brief selected stereo mode
 extern volatile stereo_state_t stereoState;
+/// @brief footswitch state
 extern volatile bool effectEnabled;
 
-/// @brief state of each linpot, from 0 to 1. updated at 100 Hz from the ADC
+/// @brief position of each linpot, 0 to 1. updated at 100 Hz
 extern volatile float pots[LINPOT_COUNT];
 
-/// @brief battery divider reading as a fraction of ADC full scale (0 = 0 V, 1 = VREF)
+/// @brief battery divider as a fraction of ADC full scale
 extern volatile float battLevel;
 
-/// @brief inits everything in the state module and starts the pot ADC.
-/// call after the MX_ inits and before effects are init'ed
-/// @param
+/// @brief calibrates the ADC, starts the pot scan and waits for the first result.
+/// call after the MX_ inits and before audio starts
 void Init_State(void);
 
 #endif

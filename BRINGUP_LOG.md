@@ -25,7 +25,7 @@ initialises after a few attempts; analog line output not yet confirmed.
 5. Starts TIM7 (20 ms `Tick()`); the main loop runs `audio_watchdog()`,
    which restarts both SAI blocks if either stops.
 
-Debug switches (effects.h): `DSP_TEST_TONE` plays a 1 kHz -12 dBFS triangle; `DSP_PASSTHROUGH` copies the left input to both outputs. Both skip the effects.
+Debug switch (effects.h): `DSP_PASSTHROUGH` skips the effects and copies the left input to both outputs.
 Status variables in main.c for Live Watch: codecReady, codecError, codecAttempts,
 i2cError, audioBlocks, saiRestarts, saiErrorA/B, inPeak, outPeak, outputActive.
 
@@ -33,8 +33,7 @@ Robustness kept from bring-up: I2C digital noise filter
 (`I2C_DIGITAL_FILTER`), 3 tries per codec write (`CODEC_WRITE_TRIES`),
 `WSEQ_SETTLE_MS`, bus recovery, SAI watchdog.
 
-`configDelayLength` follows pot 1 (`pots[0]`, PA6). The other effect configs
-in `effects.c` still point at fixed `FLOAT_x` constants, not at the pots.
+Effect configs in `effects.c` each point at a pot or a `FIXED(x)` constant.
 All pots pass through `POT_HYSTERESIS` in `ioState.c`.
 
 ### Clock and peripheral configuration
