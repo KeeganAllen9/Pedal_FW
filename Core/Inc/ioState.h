@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define LINPOT_COUNT 6
+#define LINPOT_COUNT 4
 
 /// @brief which jacks are connected
 typedef enum io_state_t {

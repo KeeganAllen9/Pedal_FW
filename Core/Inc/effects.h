@@ -16,9 +16,6 @@
 /// @brief 1 = skip the effects, copy the left input to both outputs
 #define DSP_PASSTHROUGH 0
 
-/// @brief points a config at a constant. every config is 0 to 1: a pot or FX()
-#define FX(x) (&(const float){ x })
-
 /// @brief feedback passes at which repeats reach full darkening
 #define RECENCY_FULL 12.0f
 /// @brief cutoff reduction at full darkening
@@ -95,6 +92,11 @@
 
 /// @brief pan modes: change in position per repeat at pan speed = 1
 #define PAN_STEP_MAX 0.5f
+
+/// @brief split point of the output tilt
+#define OUTPUT_TILT_HZ 800.0f
+/// @brief high gain at output tone = 1 and low gain at 0, 6 dB. the other side gets the inverse
+#define OUTPUT_TILT_MAX 2.0f
 
 /// @brief feedback delay lines in the reverb, mixed into each other
 #define REVERB_LINE_COUNT 4

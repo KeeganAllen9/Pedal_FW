@@ -15,9 +15,9 @@ volatile bool effectEnabled = false;
 // ADC -------------------------------------------------------------
 
 /// @brief conversions per scan, must match NbrOfConversion in CubeMX
-#define ADC_CHANNEL_COUNT 7
+#define ADC_CHANNEL_COUNT 5
 /// @brief scan rank of the battery divider, 0-based
-#define ADC_BATT_RANK 6
+#define ADC_BATT_RANK 4
 /// @brief 12-bit full scale
 #define ADC_FULL_SCALE 4095.0f
 /// @brief raw readings outside MIN to MAX read as 0 or 1, so the pot ends are reachable
@@ -32,12 +32,10 @@ volatile bool effectEnabled = false;
 
 /// @brief pots[] entry fed by each scan rank, -1 = not a pot
 static const int8_t ADC_RANK_TO_POT[ADC_CHANNEL_COUNT] = {
-    0,  // ch3  PA6 linpot_1
-    2,  // ch4  PC4 linpot_3
-    5,  // ch5  PB1 linpot_6
-    1,  // ch7  PA7 linpot_2
-    3,  // ch8  PC5 linpot_4
-    4,  // ch9  PB0 linpot_5
+    3,  // ch7  PA7 pot_4
+    1,  // ch18 PA4 pot_2
+    0,  // ch15 PA3 pot_1
+    2,  // ch19 PA5 pot_3
     -1, // ch10 PC0 batt_status_adc
 };
 
