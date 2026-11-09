@@ -118,6 +118,7 @@ volatile uint32_t saiErrorB     = 0;  ///< RX ErrorCode at the last restart
 volatile int32_t  inPeak        = 0;  ///< peak input over the last second, 8388607 = full scale
 volatile int32_t  outPeak       = 0;  ///< peak output over the last second
 volatile uint32_t outputActive  = 0;  ///< 1 = outPeak above -60 dBFS
+volatile uint32_t dspLoad       = 0;  ///< worst dsp_block time over the last second, % of a block. 100+ = overload
 
 /* USER CODE END PV */
 
@@ -228,7 +229,13 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  SCB_EnableICache();
 
+  // cycle counter for dspLoad. the M7 needs the DWT unlocked first
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->LAR = 0xC5ACCE55;
+  DWT->CYCCNT = 0;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -948,9 +955,18 @@ static inline int32_t abs_s24(int32_t word)
 static void audio_block(const int32_t *in, int32_t *out)
 {
     static int32_t inMax, outMax;
-    static uint32_t blockCount;
+    static uint32_t blockCount, cyclesMax;
 
+    // silence until the codec is set up, so a heavy DSP cannot starve codec_init
+    if (!codecReady) {
+        memset(out, 0, HALF_WORDS * sizeof(int32_t));
+        return;
+    }
+
+    uint32_t start = DWT->CYCCNT;
     dsp_block(in, out);
+    uint32_t cycles = DWT->CYCCNT - start;
+    if (cycles > cyclesMax) cyclesMax = cycles;
     audioBlocks++;
 
     for (int i = 0; i < FRAMES; i++) {
@@ -963,8 +979,9 @@ static void audio_block(const int32_t *in, int32_t *out)
         inPeak       = inMax;
         outPeak      = outMax;
         outputActive = (outMax > OUTPUT_ACTIVE_MIN);
+        dspLoad      = (uint32_t)(100ull * cyclesMax / (SystemCoreClock / (uint32_t)(SAMPLE_SPEED / FRAMES)));
         inMax = outMax = 0;
-        blockCount = 0;
+        blockCount = cyclesMax = 0;
     }
 }
 

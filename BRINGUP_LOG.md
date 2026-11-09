@@ -1,16 +1,9 @@
 # Pedal_FW bring-up log
 
 Running record of firmware changes, hardware issues, and debugging for the
-STM32H743 + WM8904 guitar pedal. Newest state is summarised first; the history
-below is in date order.
+STM32H743 + WM8904 guitar pedal. the history below is in date order.
 
 ---
-
-## Current state (2026-10-25)
-
-**Status:** fresh start. All debug tooling removed (2026-10-25); the debug
-version is saved in `../Pedal_FW_snapshot_2026-10-25_debug/`. The codec
-initialises after a few attempts; analog line output not yet confirmed.
 
 ### What the firmware does at start-up
 
@@ -480,3 +473,316 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   change tested on hardware yet. To check: `pots[0]` holds still in Live Watch
   with the knob untouched. If it holds and the warble remains, the pot is not
   the cause.
+
+### 2026-11-05: code cleanup
+
+- Snapshot before the cleanup: `../Pedal_FW_snapshot_2026-11-05_pre_cleanup/`.
+- `effects.c` cut from 388 to 279 lines, `effects.h` from 84 to 49. Removed
+  `ctrl_t` and `read_configs` (smoothing now lives in `ramp_to`), the `FLOAT_x`
+  constants (replaced by `FIXED(x)`, any value works), the config clamp, the
+  `INPUT_INVERT` and `RECENCY_DARKEN` switches (both were always on), and
+  `CH_MASK`. `ch_read` and `dl_read` merged into `line_read`.
+- `DSP_TEST_TONE` and `DSP_PASSTHROUGH` kept, but now set only in `effects.h`,
+  no longer from the compiler command line.
+- `Init_Effects` now only clears the delay line. The DSP state loads in the
+  first audio block, which glides up from 0 over that block (0.67 ms). This
+  runs before the codec is configured, so it should not be heard.
+- `ramp_t` must keep its smoothed value `s` apart from `v`. A first version
+  merged them, and tiny steps rounded away at long delays, leaving the delay a
+  few samples short of its target.
+- Checked on the PC against the old code, patched to the same start-up: 20 s of
+  test signal with moving pots, all stereo modes, output bit-identical. Against
+  the unpatched old code, the start-up change alone gives rounding-level
+  differences (about -65 dBFS, up to -27 dBFS in pan modes). Not yet tested on
+  hardware.
+- Removed the codec register dump and debugger register write (`codecRegs`,
+  `codecDumpRequest`, `codecWriteRequest`, `i2cLastStatus` and related) and
+  `DSP_TEST_TONE`. No I2C traffic after `codec_init` now. All are still in the
+  pre-cleanup snapshot.
+- Comments changed to short `/// @brief` (`///<` for struct fields and tables).
+  Short names replaced in `effects.c`, `ioState.c` and our code in `main.c`:
+  `st` is now `dsp`, `dma` is `audioBuffers`, `HALF` is `HALF_WORDS`, `DE_*` is
+  `DELAY_*`, `CH_*` is `CHORUS_*`. DSP output still bit-identical on the PC.
+  Not yet tested on hardware.
+
+### 2026-11-05: overdrive and reverb
+
+- Added both to `effects.c`. Chain is now overdrive, chorus, delay, reverb. Each
+  is off at mix 0, and both still use CPU when off.
+- Overdrive: high pass, mid boost, `soft_clip` (rational approximation of tanh,
+  chosen over `tanhf` for per-sample cost), then 2-pole tone low-pass and a low
+  shelf. Mono, no oversampling.
+- Reverb: 2 allpass diffusers into a 4-line feedback delay network with a
+  Hadamard mix and damping. Its 47 KB of buffers are in DTCM.
+- Checked on the PC only: existing chain bit-identical at mix 0, overdrive EQ and
+  distortion as designed, reverb stable with everything at maximum. CPU load not
+  measured and not yet tested on hardware. If audio glitches or `saiRestarts`
+  climbs, suspect load first.
+- Issue reported: chorus sounds like aliasing at certain settings (which settings
+  not yet known). No code changed. PC measurements with test tones: hard clipping
+  at the output when crossfeed resonance overloads a hot input (0% of samples at
+  strength 0.2, 7% at 0.6, 39% at 1.0, 0.7 amplitude 1 kHz); linear interpolation
+  artefacts (a cubic read improved them about 16 dB at low crossfeed, but raised
+  resonance at high crossfeed). The per-block LFO made no measurable difference.
+  Clipper aliasing at gain 30 with ideal filters: -19 dB at 1x, -34 dB at 2x,
+  -63 dB at 4x. Next: check `outPeak` for 8388607 at the bad settings.
+
+### 2026-11-05: compressor and cubic chorus read
+
+- Chorus lines now use a 4-point cubic read (`chorus_read`). The delay keeps its
+  linear read (`delay_read`). `line_read` removed.
+- Added a feed-forward compressor at the front of the chain, after the DC blocker
+  and before the overdrive. Peak envelope per sample, gain recalculated per block.
+  Off at mix 0, and still uses CPU when off.
+- Checked on the PC only; not yet tested on hardware. CPU load still not measured.
+
+### 2026-11-05: muddy chords with overdrive and reverb
+
+- Issue reported: with overdrive and reverb on, some chords sound good and others
+  muddy, Em worst. Cause not found. PC test with synthesised chords did not single
+  out Em: its added clipper tones and low-end share match the other full chords,
+  and Em against E major showed the minor third is not the cause. Power chords gave
+  about 8 dB fewer added tones. Next: `inPeak` and `outPeak` on Em against a chord
+  that sounds good, to look for level overload in the real signal path.
+
+### 2026-11-05: input lost after rewiring the pots
+
+- After the pots were wired in again, `inPeak` and `outPeak` read only a few
+  thousand (about -66 dBFS) after a hard strum. `inPeak` is measured on the raw
+  input before any DSP, so the effects and pot configs cannot cause this.
+  Suspects: a wire bumped in the analog input path (op-amp, series cap, IN1L),
+  the op-amp supply, or the codec resetting after init. Not yet checked.
+- Pots removed again: still no input. Firmware ruled out: `main.c` and
+  `ioState.c` have not changed since chords were last played through the pedal,
+  and the build on the chip has `DSP_PASSTHROUGH` = 1, so no effects run. The
+  only other changes are effect constants. Fault is in the analog input path or
+  the codec.
+- **Fixed: op-amp not making contact.** Its pins are very short and looked
+  seated in the breadboard but were not connected. Hardware only, no firmware
+  change. When the input goes quiet, check the op-amp is fully seated first.
+
+### 2026-11-06: pots 2 and 3 on Nucleo Ethernet pins
+
+- Pot 2 (PA7) only moved at the very end of its travel, pot 3 (PC4) not at all.
+  Firmware checked: both pins analog, scan mapping correct. Measured: the STM32
+  side pulls PA7 down. Likely cause: on the Nucleo-144 board PA7, PC4 and PC5 go
+  to the Ethernet PHY (RMII) and PB0 to LED LD1, so pots 2 to 5 are all on taken
+  pins. PB13 (`is_charging`) is probably also an RMII pin. To be checked against
+  the board manual (UM2407).
+- Candidate replacements on ADC1: PA3 (A0), PA4, PA5, PF11, PF12. Not yet moved.
+- CubeMX regenerated with 4 pots: `pot_1` PA3, `pot_2` PA4, `pot_3` PA5,
+  `pot_4` PA7, plus the battery on PC0. Scan order is PA7, PA4, PA3, PA5, PC0.
+  `ioState.c` updated to match (5 conversions, battery at rank 4, new rank table)
+  and `LINPOT_COUNT` set to 4. User code, clocks, SAI, I2C, timers, linker
+  sections and Makefile entries survived the regeneration. Builds, not yet tested
+  on hardware. `pot_4` is still on PA7, the pin pulled down by the Nucleo Ethernet
+  PHY, so expect it to misbehave.
+
+### 2026-11-07: configs as inline functions
+
+- Every effect config is now a `static inline float configX(void)` in
+  `effects.c` returning a constant or `pots[n]`, used as `configX()`. The `F()`
+  macro is gone from `effects.h`. Values unchanged: DSP output bit-identical on
+  the PC in all stereo modes. On the target all 24 are inlined, and powf/expf
+  calls on constant configs are now worked out at compile time. Builds, not yet
+  tested on hardware.
+
+### 2026-11-07: 5-pot control plan
+
+- Configs now driven by five named pots in `effects.c`: `potDrive` (pots[0]),
+  `potReverbChorus` (pots[1]), `potDelay` (pots[2]), `potMix` (pots[3], on PA7),
+  `potTone` (fixed 0.5 until pot 5 is wired). Shapes come from `rise()` and
+  `hump()`. Added a master dry/processed mix and an output tilt EQ (+/-6 dB about
+  800 Hz) at the end of the chain. Config helpers marked `ALWAYS_INLINE`, since
+  -Og left the multi-line ones as calls.
+- PC check: mappings follow the plan, output does not clip except at the most
+  extreme settings with noise input (0.01% of samples), tails die away, and mix 0
+  gives the dry input back. Not yet tested on hardware. `potMix` reads near 0
+  while pot 4 is on PA7, which makes the output almost dry.
+
+### 2026-11-07: distortion, linear delay knob, earlier chorus
+
+- Added a high-gain distortion (`distortion_process`): two 150 Hz high passes,
+  soft clip at 20x to 200x gain, 6 kHz smoothing, hard clip, mid scoop between
+  250 Hz and 1 kHz, then a 2-pole cabinet low-pass set by tone. Fed from the
+  compressor output, in parallel with the overdrive, and crossfaded in over drive
+  0.9 to 1.0. Level matched to the overdrive on the PC, so the hand-over has no
+  jump. Aliasing measured at -25 dB at full gain on a 1.66 kHz tone (no
+  oversampling).
+- Delay knob now sets the delay time linearly. Chorus depth now peaks at
+  reverb/chorus 0.65 instead of 0.75.
+- Builds, not yet tested on hardware.
+
+### 2026-11-08: 2x oversampling and ADAA on both clippers
+
+- Overdrive clip, and both distortion clip stages with the filter between them,
+  now run at 2x through a 31-tap half-band filter (flat to 18 kHz, -0.27 dB at
+  20 kHz, 58 dB rejection above 30 kHz), with first-order antiderivative
+  anti-aliasing (`soft_clip_adaa`, `hard_clip_adaa`).
+- Adds about 15 samples (0.3 ms) of latency on the clipper paths; measured 14.79.
+  The dry and compressed paths crossfaded against them are delayed by
+  `OVERSAMPLE_LATENCY` (15) so the blend does not comb filter.
+- PC results against the previous build: aliasing on a 1.66 kHz tone from -29 to
+  -49 dB (overdrive, 30x) and -24 to -48 dB (distortion, 200x). Below 8 kHz it
+  dropped to -60 to -89 dB. Drive-0 chain identical to the old one delayed by 15
+  samples, apart from echoes of the first block's start-up ramp.
+- Reverb tone now follows the tone pot over 0.5 to 1 (0.75 at the placeholder).
+- PC run time up about 1.8x over the previous build. CPU load on the STM32 still
+  not measured. Builds, not yet tested on hardware.
+
+### 2026-11-08: codec_init hangs on the first attempt
+
+- After 2x oversampling + ADAA, the STM32 hung in the first `codec_init` attempt
+  and never retried. Likely cause: CPU overload. Audio starts before
+  `codec_init`, the audio interrupts are at priority 0 and SysTick at 15, so a
+  `dsp_block` longer than one block (0.67 ms) stops HAL_GetTick, and the first
+  I2C timeout or HAL_Delay never returns. Not yet confirmed on hardware.
+- Changes: `audio_block` outputs silence and skips the DSP until `codecReady`;
+  new `dspLoad` (worst `dsp_block` time per second, % of a block, from the DWT
+  cycle counter); instruction cache on; `effects.c` built with `-O2` (Makefile
+  target-specific `OPT`, re-check after each CubeMX regeneration; the rest stays
+  -Og). Builds, not yet tested on hardware.
+- Confirmed by the user: with DSP skipped until `codecReady`, I-cache on and
+  `effects.c` at -O2, the codec connects and audio works.
+
+### 2026-11-08: chorus reshaped, less gain high on the drive knob
+
+- Guitar fed back from drive 0.8. PC measurement of small-signal gain (quiet
+  input, which is what feedback sees): +18.8 dB at 800 Hz at drive 0.8, +49 to
+  +52 dB at 1.0. The rise from 0.65 to 0.8 was the compressor's makeup gain.
+  Changes: compressor makeup 0.3 to 0.1, overdrive drive top 1.0 to 0.7, distortion
+  gain config top 1.0 to 0.3 (20x to 40x instead of 20x to 200x). Now +16.0 dB at
+  0.8 and +31 to +35 dB at 1.0. The distortion still gives about +27 dB at its
+  lowest gain, so the top of the knob stays the most feedback-prone.
+- Chorus side of pot 2: subtle at about 1.2 Hz from 0.5, then from 0.7 the mix,
+  depth, crossfeed and centre delay all rise and the rate slows to 0.5 Hz (mix
+  0.95, crossfeed 0.9, 60 ms at 1). Chorus line input now scaled by
+  sqrt(1 - crossfeed^2) so heavy crossfeed keeps its level without overloading.
+  PC: pick contrast (level just after a pick against just before the next) 20 dB
+  dry, 0.2 dB at 1; no clipping even with hot picking; the tail is at -43 dBFS 2 s
+  after the last note and still dying away. Builds, not yet tested on hardware.
+- User wants no feedback anywhere on the drive knob. Gain trimming alone could not
+  do it without losing the distortion (the safest gain setting still reached
+  +15 dB and was 6 dB quieter than clean at drive 1), so the user chose a noise
+  gate. Added a downward expander on the overdrive and distortion inputs only
+  (clean path never gated): peak envelope, 0.5 ms attack, 100 ms release, 2 dB cut
+  per dB below threshold, -60 dB floor, per sample. Threshold -50 dBFS up to drive
+  0.6, rising to -36 dBFS at drive 1 (`configGateThreshold`).
+- PC: worst gain over 200 Hz - 2.4 kHz for inputs at -50 dBFS and below is now at
+  most +10.7 dB at any drive (fed back at +18.8 dB), and -8 dB at -60 dBFS at
+  drive 1 (was +35 dB). Loud playing unchanged: strum levels identical, no
+  chatter (largest 5 ms step 0.3 dB). Quiet tails at high drive now fade faster.
+  A loud note held into the amp can still feed back. Builds, not yet tested on
+  hardware.
+- Distortion too loud: the user had to turn everything down. Measured (PC, plucked
+  notes with a pick click): not a pick spike (at drive 1 the pick peak is level with
+  the note body, clean is 6.6 dB above it), but overall level: drive 1 put hard and
+  soft picks alike at about -3 dBFS, against -7 (hard) and -17 dBFS (soft) clean.
+  Faster compressor attack or more gain made no difference. Distortion level
+  0.75 to 0.40: hard picks now -8.1 dBFS at drive 1 (clean -7.4), easing down
+  smoothly from drive 0.9. Soft picks stay about 8 dB above clean, as distortion
+  evens out dynamics. Builds, not yet tested on hardware.
+
+### 2026-11-08: lead drive, gate removed, chorus cleaned up
+
+- Noise gate removed at the user's request. The top of the drive knob can feed
+  back again: quiet-signal gain at drive 1 is now +52 dB (PC).
+- Top of the drive knob (0.8 to 1): compressor threshold -26 to -34 dB, ratio
+  about 2.7:1 to 9:1, makeup +2.4 to +9.6 dB; distortion gain range 20x to 126x.
+  Mid scoop removed from the distortion (user choice from four filters); in its
+  place a +6 dB mid push (500 Hz - 1.6 kHz) before the clipping, for a lead sound.
+  PC: at drive 1 a note now takes 4.5 s to fall 20 dB (was 2.3 s), soft picks
+  3.4 s (was 1.3 s), and hard and soft picks come out at the same -9 dBFS.
+- Chorus: feedback now read from the unmodulated centre delay, so passes are not
+  pitch shifted again; 5 kHz low-pass in the feedback and 8 kHz on the wet output;
+  centre delay rate-capped (`CHORUS_CENTRE_GLIDE`, under 1 cent) instead of the
+  65 ms glide that turned knob moves and pot noise into pitch bends; depth now
+  smoothed slowly. PC, knob held: pitch wander at 0.8 / 0.9 / 0.98 is 20 / 24 /
+  18 cents (was 42 / 42 / 41); top end above 8 kHz 1-7 dB lower. Picks still
+  smeared at 1 (contrast 0.3 dB). Hot picking at 1 reaches full scale on 0.22% of
+  samples (was 0). A knob-move pitch test was confounded by the mix change and is
+  not conclusive. Builds, not yet tested on hardware.
+
+### 2026-11-08: drive stripped back, pot 3 removed, delay on the chorus knob
+
+- Drive knob is now overdrive then distortion only. Compressor off (mix 0, not on a
+  pot). Overdrive fades in by drive 0.3, gain 1.4x to 7.6x up to 0.6, level 0.5.
+  Distortion crossfades in over 0.6 to 0.7 and its gain scales 3x to 40x from 0.6
+  to 1. Distortion level is raised while its gain is low, so the hand-over has no
+  dip: drive 0.6 to 1 measures +6.3 to +7.9 dB on the PC.
+- High strings were massively amplified. PC per-string test: at drive 0.8 the high
+  E at the 12th fret came out 9 dB over clean against the low E 2 dB under. Causes:
+  the distortion's fixed 3x gain into its hard clip flattened every note to full
+  level (`DISTORTION_SECOND_GAIN` now 1), and the pre-clip EQ cut the low strings
+  and boosted the high ones (overdrive high pass 200 to 60 Hz, mid boost +12 to
+  +3 dB; distortion high pass 150 to 80 Hz; mid push removed). Now at drive 0.8:
+  high E 12th +4.0 dB, low E -4.0 dB. At drive 1 all strings still saturate fully.
+- Pot 3 removed (`potDelay`). The delay now sits on the top of the chorus side of
+  pot 2: from 0.75 its mix rises to 0.5, feedback 0.27 to 0.58, time 382 to 514 ms,
+  repeats darker (tone 0.3), with tape-style wow (+/-2 ms) from the chorus LFO.
+- Chorus crossfeed capped at 0.72 (was 0.9): at full drive, sustained notes rang on
+  the feedback resonances, up to +14 dB at drive 1 + chorus 1. Now +10 dB there, +2
+  over no chorus. Clean picks at chorus 1 still smeared (pick contrast -2 dB).
+- Added an output safety limiter (`output_limit`): untouched below 70% of full
+  scale, then curves smoothly to full scale. No full-scale samples left in tests.
+- Builds, not yet tested on hardware.
+
+### 2026-11-08: drive knob level curve
+
+- Overdrive and distortion levels are now measured curves over the knob (new
+  `curve()` helper, points every 0.1), fitted on the PC so the output matches
+  clean at a medium playing level. The distortion's first point is raised 4 dB to
+  fill a dip mid crossfade.
+- PC, medium playing: drive 0.1 to 1 within 0.7 dB of clean (was a 5.7 dB spread).
+  Soft playing still gets louder with drive (+6.7 dB at drive 1), hard playing
+  quieter (-5.6 dB): that is the clippers evening out dynamics, which needs
+  dynamics restoration (on hold). Builds, not yet tested on hardware.
+
+### 2026-11-08: distortion replaced by fuzz
+
+- Top of the drive knob is now a fuzz (`fuzz_process`, all `distortion` names
+  renamed to `fuzz`): one soft-clip stage at 2x with ADAA, biased by 0.4 so the two
+  halves of the wave clip differently (even harmonics), a 40 Hz high pass in front
+  (deep lows only), a 20 Hz high pass after to remove the offset the bias leaves,
+  and a 2-pole tone low-pass from 3 to 9 kHz. Gain 4x to 60x over drive 0.6 to 1.
+  The distortion's second hard-clip stage, hard clip ADAA and `ONEPOLE_COEFF_2X`
+  are gone.
+- PC: 2nd harmonic -19 dB at low gain and -30 dB at full (the distortion had none),
+  no offset, level curve refitted (fuzz points 0.676 .. 0.294) so drive 0 to 1 is
+  within 0.3 dB of clean at medium playing. High E at the 12th fret at drive 1 is
+  +6.1 dB over clean (distortion +8.3), low E -3.4. Aliasing at full gain is higher
+  than the distortion's: -54 dB on a 1.66 kHz tone, -36 dB at 5 kHz (was -76 and
+  -51). Builds, not yet tested on hardware.
+- Drive knob moved earlier: overdrive fully in by 0.15 (was 0.3) and at full gain by
+  0.45 (was 0.6); fuzz crossfades in over 0.45 to 0.55 (was 0.6 to 0.7) and its top
+  gain is 120x (was 60x). Both level curves refitted on a 0.05 grid (PC, medium
+  playing: drive 0.1 to 1 within 0.1 dB of clean). Builds, not yet tested on
+  hardware.
+
+### 2026-11-08: fuzz low pass, compressor on the fuzz
+
+- Fuzz has a fixed 2-pole low pass at 4.5 kHz (`FUZZ_LOWPASS_HZ`) after its tone
+  filter.
+- The front compressor is now on the drive knob: it fades in over drive 0.45 to
+  0.8, with ratio, release and makeup rising up to drive 1, for sustain into the
+  fuzz. Fading it in with the fuzz crossfade (0.45 to 0.55) made pick attacks
+  peak near full scale at drive 0.6, because the body of the note was squashed
+  while attacks got through before the compressor reacted. Fuzz level curve
+  refitted.
+- PC, one decaying note at drive 1: 0.6 s after the pick it is -0.7 dB from its
+  peak (was -5.9), and the tail is about 9 dB louder at any time, roughly 0.7 s
+  more sustain. Builds, not yet tested on hardware.
+
+### 2026-11-08: mid/high boost and compressor on the tone knob
+
+- New output stage before the tilt: the signal is split at 600 Hz, and the band
+  above it is boosted up to 4 dB and compressed (4:1 from -26 dB, 10 ms attack,
+  150 ms release, envelope linked across both channels). Fades in over tone 0.25
+  to 0.35, full to 0.45, out by 0.55 (`configHighCompressorAmount`).
+- PC, tone 0.4 against the stage off: sustained level within about 1 dB on every
+  string, pick peaks 1 to 3 dB higher (the attack lets the boosted transient
+  through before compression). Builds, not yet tested on hardware.
+- Renamed: the front compressor is now the drive compressor (`driveCompressor*`,
+  `configDriveCompressor*`, `DRIVE_COMPRESSOR_*`), and the mid/high stage is the
+  high compressor (`highCompressor*`, `configHighCompressorAmount`,
+  `HIGH_COMPRESSOR_*`). Machine code unchanged.
