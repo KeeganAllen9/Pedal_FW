@@ -786,3 +786,161 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   `configDriveCompressor*`, `DRIVE_COMPRESSOR_*`), and the mid/high stage is the
   high compressor (`highCompressor*`, `configHighCompressorAmount`,
   `HIGH_COMPRESSOR_*`). Machine code unchanged.
+
+### 2026-11-08: reverb size
+
+- The reverb lines can now stretch up to 2x (`REVERB_SIZE_MAX`), growing over
+  reverb/chorus 0.15 to 0 (`configReverbSize`). Each line has room for its longest
+  length and is read with linear interpolation at length x size; the size glides
+  at a capped rate (1 to 2 in about 2 s) since a changing length bends the pitch
+  of the tail. Lines moved into one buffer, 66 KB of DTCM (was 42 KB); bss now
+  ends at 104 KB of 128 KB.
+- PC: output bit-identical to before at reverb/chorus 0.15 and above. At 0 the tail
+  decays about 2 dB/s instead of 4.2 (roughly 28 s to -60 dB instead of 14 s).
+  Builds, not yet tested on hardware.
+- Reverb pitch wobble on long tails: pot jitter moved the size target, and each
+  glide bent the tail (up to about 45 cents at 2x), again on every pass. The size
+  now ignores changes under 0.1 of its range (`REVERB_SIZE_DEADBAND`, snaps at the
+  ends) and glides at 1.5e-6 per sample (under 7 cents). PC: +/-0.004 pot jitter
+  no longer moves the size at all (was a 3.5% swing).
+- Reverb lines are read with first-order allpass interpolation instead of linear:
+  at 1.2x the fractional read dulled the tail on every pass and shortened it. At
+  size 1 the output is bit-identical to the original fixed lines.
+- Largest size is now 1.2x (`REVERB_SIZE_MAX_PERCENT`), line memory 40 KB.
+
+### 2026-11-10: soft reset, compressors removed
+
+- Soft reset: the drive compressor and the high compressor are gone, with their
+  configs, constants, state, `ENVELOPE_COEFF` and the second aligned dry buffer
+  (the clippers now take the DC-blocked input directly).
+- PC, medium playing: level unchanged up to drive 0.5, then up to +3.7 dB louder
+  around drive 0.8 (the fuzz level curve was fitted with the compressor in), back
+  to +0.2 dB at 1. Builds, not yet tested on hardware.
+
+### 2026-11-10: chorus less electronic
+
+- Chorus wet path is now a 2-pole low-pass (`CHORUS_WET_HZ`) plus a gentle
+  one-pole high-pass (`CHORUS_WET_HIGHPASS_HZ`), like an analog chorus: the wet
+  copy sits behind the dry and chords stay tight as the pitch moves.
+- Pitch swing held near 9 cents across the chorus side (was up to 29, then 14).
+  Builds, not yet tested on hardware.
+
+### 2026-11-10: two-stage fuzz
+
+- High fuzz sounded digital. Measured: not aliasing (-60 dB at worst, hard high
+  notes), but the single clipper at 240x turned every note into a near-square
+  wave. The fuzz is now two clipping stages inside the 2x section (`fuzz_stages`):
+  the biased clip, a coupling high pass (`FUZZ_COUPLING_HZ`) and low pass
+  (`FUZZ_INTERSTAGE_HZ` 2.5 kHz) between, then a symmetric clip. The gain is split
+  per block (`FUZZ_SECOND_SHARE`, even in dB). `ONEPOLE_COEFF_2X` is back.
+- `FUZZ_GAIN_MAX` 240 to 120, level function refitted with output gain at unity.
+- PC, full gain, against the old 240x single stage: flat-top time 29% to 18%,
+  aliasing on a hard 2.6 kHz note -60 to -84 dB, sustain lower (soft note 32 dB
+  down comes out 9.9 dB down, was 4.3). Builds, not yet tested on hardware; check
+  `dspLoad`, the second stage adds an ADAA clip per oversampled sample.
+
+### 2026-11-10: fuzz low end and pick thump
+
+- High fuzz had too much low end and popped on hard picks. Cause of the pop: the
+  pick's push (a slow one-sided bump before the string is released) was amplified
+  through both stages into a sub-60 Hz thump. Pre-clip filtering alone barely
+  thins the lows, since heavy clipping rebuilds them.
+- The pre-fuzz high pass (`FUZZ_HIGHPASS_MIN_HZ`/`MAX_HZ`, 50 to 160 Hz) and the
+  coupling high pass (`FUZZ_COUPLING_MIN_HZ`/`MAX_HZ`, 100 to 250 Hz) now rise
+  with the fuzz gain, and a post-clip low shelf (`FUZZ_SHELF_HZ` 200 Hz, cut up to
+  `FUZZ_SHELF_CUT_MAX`) follows it. Coefficients are set per block from a smoothed
+  `fuzzAmount`. Level function refitted with output gain at unity.
+- PC, full gain, hard pick: thump -21.5 to -34.8 dB re rms, attack spike +1.3 to
+  +0.5 dB; power chord below 200 Hz -6.8 to -9.3 dB of total. Builds, not yet
+  tested on hardware.
+
+### 2026-11-10: level-dependent DSP load (fuzz glitching at medium input)
+
+- Popping/glitching at full fuzz only at medium input level, gone louder or
+  quieter. Cause: `soft_clip_adaa` called `log1pf` whenever both samples were in
+  the curved region; quiet input took the small-step shortcut and loud input the
+  pinned ±1 return, so the cost peaked at medium levels (PC: 5.7 us silent to
+  11.5 us at medium per block, full drive). The two-stage fuzz doubled the clips,
+  likely pushing medium-level blocks past the deadline.
+- `log1pf(r)/r` replaced with 2 atanh(s)/r, s = r/(2+r), as a 12-term series
+  (|s| <= 0.6 over the whole branch, error 3.4e-7 vs 2.6e-7 before).
+- The overdrive is skipped while the fuzz mix is above 0.999 for the block, the
+  fuzz while it is below 0.001.
+- PC: cost now flat with level; worst block 7.5 us (drive 0.55, both clippers),
+  full fuzz 5.4 us. Builds, not yet tested on hardware; read `dspLoad` at full
+  fuzz with medium playing to confirm it was overload.
+
+### 2026-11-10: fuzz sustainer
+
+- Sustain for high fuzz without a compressor's fixed output level: `fuzz_sustain`
+  gains the fuzz input by (held pick level / current level). The held level is
+  each pick's own peak, falling at `FUZZ_SUSTAIN_DECAY_DB` per second, restarted
+  on a new pick (fast detector jumps `FUZZ_SUSTAIN_ONSET_RATIO` over the slow
+  one). So soft picks and a turned-down guitar stay proportionally quieter.
+- Gain caps at `FUZZ_SUSTAIN_GAIN_MAX`, holds for `FUZZ_SUSTAIN_HOLD_RATIO` more
+  decay, then falls back to 1, so string noise and silence aren't lifted.
+  Config `configFuzzSustain` (drive 0.7 to 1). New `TIME_COEFF(ms)` macro.
+- PC, full drive, test string (about 19 dB/s natural decay): within 1.1 dB of the
+  attack for 1.5 s (was -14.6 dB at 1.5 s); attacks of picks 12/24 dB softer still
+  come out 2.7/7.1 dB softer (unchanged); noise floor unchanged; level sweep up at
+  most 1.0 dB. A soft pick on a still-ringing loud note comes out about 2 dB
+  louder than alone. Builds, not yet tested on hardware.
+
+### 2026-11-10: sustainer whistle after notes
+
+- A high whistle followed every note and held for seconds. Cause: after a note
+  died, the held pick level kept decaying at 3 dB/s down towards whatever was
+  left on the input, so the gain ratio fell back into the hold range and the
+  sustainer pushed up to 20 dB into the 120x fuzz on that residue (PC: a -75 dBFS
+  8 kHz tone came out +14 dB louder at 9.5 s after a pick, growing).
+- Now latched: once the note decays past the hold (`FUZZ_SUSTAIN_HOLD_RATIO`) or
+  under `FUZZ_SUSTAIN_FLOOR` (-70 dBFS), the gain fades to 1 over
+  `FUZZ_SUSTAIN_FADE_MS` and stays there until a new pick; picks under the floor
+  don't count. After a note the tone matches no sustainer within 0.3 dB; sustain
+  unchanged to 1.5 s. Builds, not yet tested on hardware.
+
+### 2026-11-10: sustainer follows the noise floor
+
+- On the dev rig the input noise is well above the fixed -70 dBFS floor, so the
+  sustainer kept gaining noise once the note had gone (PC, -50 dBFS noise: output
+  stayed +16 dB over the noise-only level for 6 s+ after a pick).
+- `fuzz_sustain` now tracks the input noise floor (`sustainNoise`: falls over
+  `FUZZ_SUSTAIN_NOISE_FALL_MS` in gaps, creeps up `FUZZ_SUSTAIN_NOISE_RISE_DB`/s,
+  clamped `FUZZ_SUSTAIN_FLOOR` to `FUZZ_SUSTAIN_NOISE_MAX`, starts at the max).
+  A note is held only while `FUZZ_SUSTAIN_MARGIN` (12 dB) over it; picks must be
+  too.
+- PC, hard pick: at -50/-60/-70 dBFS noise, held near the attack to about 1/1.5/1.5 s,
+  then back to the no-sustainer noise level by 2.5/3/4 s. Builds, not yet tested
+  on hardware.
+
+### 2026-11-10: fuzz character back, sustainer band-limited
+
+- Fuzz had lost its fuzz sound. Measured at full gain (196 Hz note): 2-6 kHz buzz
+  -35.8 dB (old single-stage 240x: -20.3), flat-top 4% (17%). Mostly the 250 Hz
+  coupling high pass from the pick-thump fix: it cut the note's fundamental into
+  the second stage, so it barely clipped. `FUZZ_COUPLING_MAX_HZ` back to 100,
+  `FUZZ_SECOND_SHARE` 0.35 (more gain on the biased first stage: even harmonics
+  -7.7 to -2.6 dB), `FUZZ_GAIN_MAX` 120 to 160. Buzz now -26.3 dB, aliasing
+  -84.5 dB, pick thump -33.5 dB (was -34.8; -21.5 before the low-cut fix).
+  Interstage low pass 2.5 to 5.5 kHz changed buzz by under 0.1 dB, only aliasing.
+  Trade-off: picks 12 dB softer now come out 0.9 dB softer (was 2.7). Level
+  function refitted with output gain at unity.
+- Sustainer lifted noise as each note faded, then dropped it on release (PC,
+  -60 dBFS noise, gain trajectory replayed: noise riding on the note up to +14.6 dB
+  at 1.5 s). Now the sustain gain only applies to, and the detector only listens
+  to, a 2-pole low-passed band under `FUZZ_SUSTAIN_BAND_HZ` (1.5 kHz), and the
+  gain is capped by the note's height over the noise floor (eases off instead of
+  hold then drop). Noise riding now at most +1.8 dB, below the noise-only level
+  for the first second. Builds, not yet tested on hardware.
+
+### 2026-11-10: sustainer noise taper steeper
+
+- More sustain was asked for. Measured: max gain, hold decay and hold ratio had
+  no effect; the sustain was ended by the noise cap (gain <= note height over the
+  noise floor), which, being linear, started easing off with the note still about
+  25 dB over the noise. The cap is now the cube of that height: full sustain
+  until the note is close to the noise, then a quick smooth ease off.
+- PC, hard pick, ringing string (7 dB/s), held within 3 dB of the attack: quiet
+  5.5 to 6.9 s, -70 dBFS noise 4.9 to 6.0 s, -60 dBFS 4.3 to 5.2 s; worst noise
+  lift near the end +10 dB at -60 dBFS noise. Sustain is now bounded by the input
+  noise itself. Builds, not yet tested on hardware.

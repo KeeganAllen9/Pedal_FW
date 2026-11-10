@@ -27,15 +27,6 @@ ALWAYS_INLINE float rise(float x, float start, float end)
 }
 
 /// @brief 0 up to start, rising to 1 at peak, then falling linearly to endLevel at x = 1
-/// @brief straight lines between evenly spaced points, the first at x = start and the last at end
-ALWAYS_INLINE float curve(float x, float start, float end, const float *points, int count)
-{
-    float position = rise(x, start, end) * (float)(count - 1);
-    int index = (int)position;
-    if (index >= count - 1) return points[count - 1];
-    return points[index] + (position - (float)index) * (points[index + 1] - points[index]);
-}
-
 ALWAYS_INLINE float hump(float x, float start, float peak, float endLevel)
 {
     if (x <= peak) return rise(x, start, peak);
@@ -45,39 +36,14 @@ ALWAYS_INLINE float hump(float x, float start, float peak, float endLevel)
 // effect parameters -------------------------------------------------------------
 // each config returns 0 to 1, from the pots or a constant
 
-/// @brief level where compression starts: raised a little with the fuzz, so the body of
-/// the note is not squashed far below the pick attack
-ALWAYS_INLINE float configDriveCompressorThreshold(void) { return 0.50f - 0.45f * rise(potDrive(), 0.50f, 0.75f); }
-
-/// @brief how hard levels above the threshold are reduced: harder as the fuzz gain rises,
-/// close to limiting (about 17:1) at the top
-ALWAYS_INLINE float configDriveCompressorRatio(void) { return 0.20f + 0.5f * rise(potDrive(), 0.45f, 1.0f) + 0.25f * rise(potDrive(), 0.75f, 1.0f); }
-
-/// @brief how fast compression starts
-ALWAYS_INLINE float configDriveCompressorAttack(void) { return 0.0f; }
-
-/// @brief how fast compression lets go: slower with the fuzz, so tails are held up longer
-ALWAYS_INLINE float configDriveCompressorRelease(void) { return 0.50f + 0.3f * rise(potDrive(), 0.45f, 1.0f); }
-
-/// @brief output gain after compression: lifts decaying notes back into the fuzz
-ALWAYS_INLINE float configDriveCompressorMakeup(void) { return 0.10f + 0.3f * rise(potDrive(), 0.45f, 1.0f) + 0.15f * rise(potDrive(), 0.75f, 1.0f); }
-
-/// @brief dry to compressed crossfade: comes in over the fuzz, slower than the fuzz
-/// crossfade so pick attacks don't jump out while the fuzz gain is still low
-ALWAYS_INLINE float configDriveCompressorMix(void) { return rise(potDrive(), 0.45f, 0.8f); }
-
 /// @brief gain into the clipping: rises with drive up to 0.45
 ALWAYS_INLINE float configOverdriveDrive(void) { return 0.1f + 0.5f * rise(potDrive(), 0.0f, 0.45f); }
 
 /// @brief brightness after the clipping, 0 = dark, 1 = bright
 ALWAYS_INLINE float configOverdriveTone(void) { return potTone() + 0.25f * rise(potDrive(), 0.5f, 1.0f); }
 
-/// @brief overdrive output level: points every 0.05 of drive up to 0.45, measured to match clean
-ALWAYS_INLINE float configOverdriveLevel(void)
-{
-    static const float LEVELS[] = { 1.079f, 1.079f, 1.006f, 0.837f, 0.718f, 0.622f, 0.544f, 0.481f, 0.430f, 0.390f };
-    return curve(potDrive(), 0.0f, 0.45f, LEVELS, 10);
-}
+/// @brief overdrive output level: falls as the gain rises over drive 0 to 0.45, so it stays near clean
+ALWAYS_INLINE float configOverdriveLevel(void) { return 0.084f + 1.196f * expf(-1.4f * rise(potDrive(), 0.0f, 0.45f)); }
 
 /// @brief dry to overdrive crossfade: fades in over the bottom of the drive knob
 ALWAYS_INLINE float configOverdriveMix(void) { return rise(potDrive(), 0.0f, 0.15f); }
@@ -88,31 +54,31 @@ ALWAYS_INLINE float configFuzzGain(void) { return rise(potDrive(), 0.45f, 1.0f);
 /// @brief brightness of the fuzz, 0 = dark, 1 = bright
 ALWAYS_INLINE float configFuzzTone(void) { return potTone() + 0.35f * rise(potDrive(), 0.5f, 1.0f); }
 
-/// @brief fuzz output level: points every 0.05 of drive from 0.45, measured to match clean
-ALWAYS_INLINE float configFuzzLevel(void)
-{
-    static const float LEVELS[] = { 0.683f, 0.683f, 0.536f, 0.461f, 0.404f, 0.364f, 0.335f, 0.319f, 0.306f, 0.300f, 0.296f, 0.294f };
-    return curve(potDrive(), 0.45f, 1.0f, LEVELS, 12);
-}
+/// @brief fuzz output level: falls quickly as the fuzz gain rises from drive 0.45, settling as it saturates
+ALWAYS_INLINE float configFuzzLevel(void) { return 1.018f + 3.602f * expf(-7.10f * rise(potDrive(), 0.45f, 1.0f)); }
 
 /// @brief overdrive to fuzz crossfade: takes over from drive 0.45
 ALWAYS_INLINE float configFuzzMix(void) { return rise(potDrive(), 0.45f, 0.65f); }
 
-/// @brief chorus LFO depth: subtle from 0.5, deepening from 0.7
-ALWAYS_INLINE float configChorusModulationScale(void) { return 0.2f * rise(potReverbChorus(), 0.5f, 0.6f) + 0.1f * rise(potReverbChorus(), 0.7f, 1.0f); }
+/// @brief sustainer into the fuzz, 0 = off: comes in at high fuzz
+ALWAYS_INLINE float configFuzzSustain(void) { return rise(potDrive(), 0.7f, 1.0f); }
 
-/// @brief chorus LFO rate: medium (about 1.2 Hz), slowing to about 0.5 Hz towards 1
-ALWAYS_INLINE float configChorusModulationSpeed(void) { return 0.67f - 0.2f * rise(potReverbChorus(), 0.7f, 1.0f); }
+/// @brief chorus LFO depth: subtle from 0.5, deepening from 0.7
+ALWAYS_INLINE float configChorusModulationScale(void) { return 0.1f * rise(potReverbChorus(), 0.5f, 0.7f) + 0.05f * rise(potReverbChorus(), 0.7f, 1.0f); }
+
+/// @brief chorus LFO rate: about 1.2 Hz, slowing to about 0.8 Hz towards 1. with the depth this
+/// keeps the pitch swing near 9 cents throughout
+ALWAYS_INLINE float configChorusModulationSpeed(void) { return 0.567f - 0.1f * rise(potReverbChorus(), 0.7f, 1.0f); }
 
 /// @brief crossfeed between the chorus lines: builds from 0.7 to smear the picking at 1. capped at 0.72:
 /// higher, sustained notes ring on the feedback resonances and some jump out
 ALWAYS_INLINE float configChorusFeedbackStrength(void) { return 0.2f + 0.6f * rise(potReverbChorus(), 0.7f, 1.0f); }
 
 /// @brief centre delay of the chorus lines, also the time between feedback passes: lengthens from 0.7
-ALWAYS_INLINE float configChorusDelay(void) { return 0.3f + 0.7f * rise(potReverbChorus(), 0.7f, 1.0f); }
+ALWAYS_INLINE float configChorusDelay(void) { return 0.1f + 0.7f * rise(potReverbChorus(), 0.7f, 1.0f); }
 
 /// @brief dry to chorus crossfade: subtle from 0.5, nearly all wet at 1
-ALWAYS_INLINE float configChorusMix(void) { return 0.3f * rise(potReverbChorus(), 0.5f, 0.6f) + 0.65f * rise(potReverbChorus(), 0.7f, 1.0f); }
+ALWAYS_INLINE float configChorusMix(void) { return 0.3f * rise(potReverbChorus(), 0.5f, 0.6f) + 0.60f * rise(potReverbChorus(), 0.7f, 1.0f); }
 
 /// @brief level sent into the delay line
 ALWAYS_INLINE float configDelayStrength(void) { return 0.50f; }
@@ -165,10 +131,8 @@ ALWAYS_INLINE float configMasterMix(void) { return potMix(); }
 ALWAYS_INLINE float configOutputTone(void) { return potTone(); }
 
 /// @brief output volume before the limiter, 0 = -12 dB, 0.5 = unity, 1 = +12 dB
-ALWAYS_INLINE float configOutputGain(void) { return 0.50f - 0.70f * rise(potDrive(), 0.45f, 1.0f); }
+ALWAYS_INLINE float configOutputGain(void) { return 0.50f - 0.65f * rise(potDrive(), 0.45f, 1.0f); }
 
-/// @brief high compressor, a mid/high boost and compressor: in over tone 0.25 to 0.35, full to 0.45, out by 0.55
-ALWAYS_INLINE float configHighCompressorAmount(void) { return rise(potTone(), 0.15f, 0.30f) - rise(potTone(), 0.45f, 0.55f); }
 
 // effects module -------------------------------------------------------------
 
@@ -202,8 +166,10 @@ void dsp_block(const int32_t *in, int32_t *out)
 #define DC_BLOCK_POLE 0.9987f
 /// @brief one-pole filter coefficient for a cutoff in Hz
 #define ONEPOLE_COEFF(hz) (1.0f - expf(-2.0f * PI_F * (hz) / SAMPLE_SPEED))
-/// @brief one-pole filter coefficient for a time constant in seconds
-#define ENVELOPE_COEFF(seconds) (1.0f - expf(-1.0f / ((seconds) * SAMPLE_SPEED)))
+/// @brief one-pole filter coefficient for a cutoff in Hz, at the 2x oversampled rate
+/// @brief one-pole coefficient from a time constant in ms
+#define TIME_COEFF(ms) (1.0f - expf(-1000.0f / ((ms) * SAMPLE_SPEED)))
+#define ONEPOLE_COEFF_2X(hz) (1.0f - expf(-2.0f * PI_F * (hz) / (2.0f * SAMPLE_SPEED)))
 
 /// @brief a control moving linearly from sample to sample within a block
 typedef struct {
@@ -267,7 +233,6 @@ static struct {
     float    dcInputPrevious;   ///< DC blocker state
     float    dcOutputPrevious;  ///< DC blocker state
     bool     started;           ///< false until the first block has run
-    float    driveCompressorEnvelope;  ///< tracked input level
 
     // overdrive filter states
     float    overdriveHighpass;
@@ -289,11 +254,31 @@ static struct {
     float    fuzzLowSecond;
     upsampler_t   fuzzUp;
     downsampler_t fuzzDown;
-    float    fuzzClipPrevious;  ///< ADAA state
+    float    fuzzClipPrevious;  ///< first stage ADAA state
+    float    fuzzSecondPrevious;  ///< second stage ADAA state
+    float    fuzzCoupling;      ///< high-pass state between the stages
+    float    fuzzInterstage;    ///< low-pass state between the stages
+    float    fuzzShelfLow;      ///< low shelf state after the clipping
+    float    fuzzHighpassCoeff; ///< set per block from the fuzz gain
+    float    fuzzCouplingCoeff; ///< set per block from the fuzz gain
+    float    fuzzShelfCut;      ///< set per block from the fuzz gain
 
-    // dry paths delayed to line up with the oversampled clippers
+    // fuzz sustainer
+    float    sustainFast;       ///< level detector
+    float    sustainSlow;       ///< slow level, for spotting new picks
+    float    sustainHeld;       ///< level of the last pick, falling slowly
+    float    sustainGain;       ///< smoothed gain into the fuzz
+    float    sustainMax;        ///< most gain, set per block from the config
+    bool     sustainOnset;      ///< inside a new pick's attack
+    bool     sustainReleased;   ///< the note has died, no sustain until the next pick
+    bool     sustainTrailing;   ///< the note is trailing off, until the next pick
+    float    sustainTrail;      ///< level into the fuzz while trailing off
+    float    sustainNoise;      ///< input noise floor estimate
+    float    sustainBandFirst;  ///< low-pass states picking out the note band
+    float    sustainBandSecond;
+
+    // dry path delayed to line up with the oversampled clippers
     float    alignedDry[OVERSAMPLE_LATENCY + 1u];
-    float    alignedCompressed[OVERSAMPLE_LATENCY + 1u];
     uint32_t alignedIndex;
 
     uint32_t reverbLineIndex[REVERB_LINE_COUNT];
@@ -307,17 +292,20 @@ static struct {
     float    chorusCentre;
     float    chorusDampLeft;    ///< chorus feedback low-pass states
     float    chorusDampRight;
-    float    chorusWetLeft;     ///< chorus output low-pass states
+    float    chorusWetLeft;     ///< chorus output low-pass states, two poles
     float    chorusWetRight;
+    float    chorusWetSecondLeft;
+    float    chorusWetSecondRight;
+    float    chorusWetLowLeft;  ///< chorus output high-pass states
+    float    chorusWetLowRight;
     float    delayTone;         ///< 0 to 1
     float    chorusDepth;       ///< 0 to 1
     float    chorusRate;        ///< Hz
     float    panStep;           ///< position change per repeat
     float    overdriveTone;     ///< 0 to 1
     float    fuzzTone;    ///< 0 to 1
+    float    fuzzAmount;        ///< smoothed fuzz gain config, 0 to 1
     float    reverbTone;        ///< 0 to 1
-    float    driveCompressorThreshold;
-    float    driveCompressorRatio;
     float    outputTone;        ///< 0 to 1
 
     // ramped per sample -----
@@ -334,28 +322,19 @@ static struct {
     ramp_t   overdriveGain;
     ramp_t   overdriveLevel;
     ramp_t   overdriveMix;
-    ramp_t   fuzzGain;
+    ramp_t   fuzzGain;          ///< first stage gain
+    ramp_t   fuzzSecondGain;
     ramp_t   fuzzLevel;
     ramp_t   fuzzMix;
     ramp_t   reverbFeedback;
     ramp_t   reverbMix;
     ramp_t   reverbSize;        ///< line length multiple, 1 to REVERB_SIZE_MAX_PERCENT / 100
     float    reverbSizeHeld;    ///< size config after the deadband
-    ramp_t   driveCompressorGain;
-    ramp_t   driveCompressorMakeup;
-    ramp_t   driveCompressorMix;
     ramp_t   masterMix;
     ramp_t   outputGain;
 
     float    outputLowLeft;     ///< output tilt low-pass states
     float    outputLowRight;
-
-    // high compressor: mid/high boost and compressor
-    float    highCompressorAmount;    ///< 0 to 1
-    float    highCompressorLowLeft;   ///< band split low-pass states
-    float    highCompressorLowRight;
-    float    highCompressorEnvelope;  ///< tracked mid/high level
-    ramp_t   highCompressorGain;      ///< gain on the mid/high band
 } dsp;
 
 /// @brief smooths the ramp towards target by fraction k and sets its step for this block
@@ -461,7 +440,26 @@ static inline float soft_clip_adaa(float *previous, float x)
         float sum   = x + last;
         float base  = last * last + 3.0f;
         float ratio = (x - last) * sum / base;
-        float logOverRatio = (fabsf(ratio) > 1e-4f) ? log1pf(ratio) / ratio : 1.0f - 0.5f * ratio;
+        // log1p(ratio) / ratio = 2 atanh(s) / ratio with s = ratio / (2 + ratio). ratio stays in
+        // -0.75 to 3, so |s| <= 0.6 and the atanh series to s^24 is within 1e-7. much cheaper than
+        // log1pf, which made the cost peak at medium levels, where every clip lands on this branch
+        float inverse = 1.0f / (2.0f + ratio);
+        float s = ratio * inverse;
+        float s2 = s * s;
+        float series = 1.0f / 25.0f;
+        series = series * s2 + (1.0f / 23.0f);
+        series = series * s2 + (1.0f / 21.0f);
+        series = series * s2 + (1.0f / 19.0f);
+        series = series * s2 + (1.0f / 17.0f);
+        series = series * s2 + (1.0f / 15.0f);
+        series = series * s2 + (1.0f / 13.0f);
+        series = series * s2 + (1.0f / 11.0f);
+        series = series * s2 + (1.0f / 9.0f);
+        series = series * s2 + (1.0f / 7.0f);
+        series = series * s2 + (1.0f / 5.0f);
+        series = series * s2 + (1.0f / 3.0f);
+        series = series * s2 + 1.0f;
+        float logOverRatio = 2.0f * inverse * series;
         return sum * ((1.0f / 18.0f) + (4.0f / 3.0f) * logOverRatio / base);
     }
     if (x >= 3.0f && last >= 3.0f)   return 1.0f;
@@ -531,25 +529,100 @@ static inline float overdrive_process(float input, float gain, float level, floa
     return level * (dsp.overdriveToneSecond + (OVERDRIVE_BASS_BOOST - 1.0f) * dsp.overdriveBass);
 }
 
-/// @brief one sample of fuzz: a single biased clipping stage, so the two halves of the wave
-/// clip differently, then a gentle tone low-pass
-static inline float fuzz_process(float input, float gain, float level, float toneCoeff)
+/// @brief one oversampled sample through both fuzz stages: a biased clip, a coupling high pass and
+/// a low pass between the stages, then a second, symmetric clip
+static inline float fuzz_stages(float x, float secondGain)
 {
-    // only the deep lows are trimmed, so the fuzz stays full
-    float highpassed = input - dsp.fuzzHighpass;
-    dsp.fuzzHighpass += ONEPOLE_COEFF(FUZZ_HIGHPASS_HZ) * highpassed;
+    float first = soft_clip_adaa(&dsp.fuzzClipPrevious, x + FUZZ_BIAS);
+    // the high pass removes the bias offset so the second stage clips evenly, and the low pass
+    // rounds the first stage's edges, so the second stage doesn't turn every note into a square wave
+    float coupled = first - dsp.fuzzCoupling;
+    dsp.fuzzCoupling += dsp.fuzzCouplingCoeff * coupled;
+    dsp.fuzzInterstage += ONEPOLE_COEFF_2X(FUZZ_INTERSTAGE_HZ) * (coupled - dsp.fuzzInterstage);
+    return soft_clip_adaa(&dsp.fuzzSecondPrevious, secondGain * dsp.fuzzInterstage);
+}
 
-    // clipping at 2x with ADAA. the bias makes one half of the wave clip before the other,
-    // which gives the even harmonics of a fuzz
+/// @brief gain into the fuzz that holds each note up near its own pick level as it decays, so
+/// soft picks and a turned-down guitar stay quieter. the held level falls at FUZZ_SUSTAIN_DECAY_DB.
+/// once a note needs more than the most gain, the gain eases back to 1 so string noise isn't lifted
+static inline float fuzz_sustain(float input)
+{
+    // only the note's band is sustained and listened to: hiss and whine above it keep their gain
+    // and can't hold the sustain open. the fuzz rebuilds the note's highs from its harmonics
+    dsp.sustainBandFirst  += ONEPOLE_COEFF(FUZZ_SUSTAIN_BAND_HZ) * (input - dsp.sustainBandFirst);
+    dsp.sustainBandSecond += ONEPOLE_COEFF(FUZZ_SUSTAIN_BAND_HZ) * (dsp.sustainBandFirst - dsp.sustainBandSecond);
+    float band = dsp.sustainBandSecond;
+    float magnitude = fabsf(band);
+    dsp.sustainFast += ((magnitude > dsp.sustainFast) ? TIME_COEFF(FUZZ_SUSTAIN_ATTACK_MS) : TIME_COEFF(FUZZ_SUSTAIN_RELEASE_MS))
+                     * (magnitude - dsp.sustainFast);
+    dsp.sustainSlow += TIME_COEFF(FUZZ_SUSTAIN_ONSET_MS) * (dsp.sustainFast - dsp.sustainSlow);
+
+    // noise floor: follows the quietest the input gets, falling quickly in gaps and creeping up
+    // slowly while playing, so a long note doesn't raise it much
+    if (dsp.sustainSlow < dsp.sustainNoise) {
+        dsp.sustainNoise += TIME_COEFF(FUZZ_SUSTAIN_NOISE_FALL_MS) * (dsp.sustainSlow - dsp.sustainNoise);
+    } else {
+        dsp.sustainNoise *= expf(FUZZ_SUSTAIN_NOISE_RISE_DB * 0.1151293f / SAMPLE_SPEED);
+    }
+    dsp.sustainNoise = clampf(dsp.sustainNoise, FUZZ_SUSTAIN_FLOOR, FUZZ_SUSTAIN_NOISE_MAX);
+    // the note must stay this far over the noise to be held
+    float noteFloor = FUZZ_SUSTAIN_MARGIN * dsp.sustainNoise;
+
+    // a new pick restarts the held level, even when softer than the last note. noise never counts
+    bool onset = dsp.sustainFast > FUZZ_SUSTAIN_ONSET_RATIO * dsp.sustainSlow && dsp.sustainFast > noteFloor;
+    if (onset && !dsp.sustainOnset) {
+        dsp.sustainHeld = dsp.sustainFast;
+        dsp.sustainReleased = false;
+        dsp.sustainTrailing = false;
+    }
+    dsp.sustainOnset = onset;
+    dsp.sustainHeld *= expf(-FUZZ_SUSTAIN_DECAY_DB * 0.1151293f / SAMPLE_SPEED);
+    if (dsp.sustainFast > dsp.sustainHeld) dsp.sustainHeld = dsp.sustainFast;
+
+    // gain = held / level, up to the most gain
+    float level = fmaxf(dsp.sustainFast, 1e-9f);
+    float ratio = dsp.sustainHeld / level;
+    float clean = level / noteFloor;
+    // once the note nears the noise (FUZZ_SUSTAIN_TRAIL_START over the note floor) or has decayed
+    // past the hold, the gain falls at FUZZ_SUSTAIN_TRAIL_DB per second from where it was, so the
+    // note trails off instead of stopping, and is mostly down by the time the note reaches the noise
+    // only once the attack is over and the note is decaying, so silence before a pick doesn't count
+    bool decaying = !dsp.sustainOnset && ratio > 1.0f;
+    if (!dsp.sustainTrailing && decaying && (clean < FUZZ_SUSTAIN_TRAIL_START || ratio > FUZZ_SUSTAIN_HOLD_RATIO * dsp.sustainMax)) {
+        dsp.sustainTrailing = true;
+        dsp.sustainTrail = dsp.sustainGain;
+    }
+    float target = fmaxf(1.0f, fminf(ratio, dsp.sustainMax));
+    if (dsp.sustainTrailing) {
+        dsp.sustainTrail *= expf(-FUZZ_SUSTAIN_TRAIL_DB * 0.1151293f / SAMPLE_SPEED);
+        target = fmaxf(1.0f, fminf(target, dsp.sustainTrail));
+    }
+    // a new pick drops the gain at once, through the ratio
+    dsp.sustainGain += TIME_COEFF(FUZZ_SUSTAIN_SMOOTH_MS) * (target - dsp.sustainGain);
+    return input + (dsp.sustainGain - 1.0f) * band;
+}
+
+/// @brief one sample of fuzz: two clipping stages with filtering between them, like an analog
+/// fuzz, the first biased so the two halves of the wave clip differently. then the tone low-passes
+static inline float fuzz_process(float input, float firstGain, float secondGain, float level, float toneCoeff)
+{
+    // trims more lows as the gain rises, so a hard pick's push doesn't thump through the clipping
+    float highpassed = input - dsp.fuzzHighpass;
+    dsp.fuzzHighpass += dsp.fuzzHighpassCoeff * highpassed;
+
+    // both stages at 2x with ADAA, to keep aliasing down
     float up[2];
-    upsample_2x(&dsp.fuzzUp, gain * highpassed, &up[0], &up[1]);
-    up[0] = soft_clip_adaa(&dsp.fuzzClipPrevious, up[0] + FUZZ_BIAS);
-    up[1] = soft_clip_adaa(&dsp.fuzzClipPrevious, up[1] + FUZZ_BIAS);
+    upsample_2x(&dsp.fuzzUp, firstGain * highpassed, &up[0], &up[1]);
+    up[0] = fuzz_stages(up[0], secondGain);
+    up[1] = fuzz_stages(up[1], secondGain);
     float clipped = downsample_2x(&dsp.fuzzDown, up[0], up[1]);
 
     // the bias leaves an offset that moves with the playing level
     float centred = clipped - dsp.fuzzDcLow;
     dsp.fuzzDcLow += ONEPOLE_COEFF(FUZZ_DC_HZ) * centred;
+    // the clipping rebuilds the lows, so they are cut again after it
+    dsp.fuzzShelfLow += ONEPOLE_COEFF(FUZZ_SHELF_HZ) * (centred - dsp.fuzzShelfLow);
+    centred -= dsp.fuzzShelfCut * dsp.fuzzShelfLow;
 
     dsp.fuzzToneFirst  += toneCoeff * (centred - dsp.fuzzToneFirst);
     dsp.fuzzToneSecond += toneCoeff * (dsp.fuzzToneFirst - dsp.fuzzToneSecond);
@@ -656,9 +729,17 @@ void dsp_block(const int32_t *in, int32_t *out)
     ramp_to(&dsp.overdriveGain,   OVERDRIVE_GAIN_MIN * powf(OVERDRIVE_GAIN_MAX / OVERDRIVE_GAIN_MIN, configOverdriveDrive()), smoothFast);
     ramp_to(&dsp.overdriveLevel,  OVERDRIVE_LEVEL_MAX * configOverdriveLevel(), smoothFast);
     ramp_to(&dsp.overdriveMix,    configOverdriveMix(), smoothFast);
-    ramp_to(&dsp.fuzzGain,  FUZZ_GAIN_MIN * powf(FUZZ_GAIN_MAX / FUZZ_GAIN_MIN, configFuzzGain()), smoothFast);
+    // the fuzz gain is split between the stages: FUZZ_SECOND_SHARE of it, in dB, goes to the second
+    float fuzzTotalGain  = FUZZ_GAIN_MIN * powf(FUZZ_GAIN_MAX / FUZZ_GAIN_MIN, configFuzzGain());
+    float fuzzSecondGain = powf(fuzzTotalGain, FUZZ_SECOND_SHARE);
+    ramp_to(&dsp.fuzzGain,       fuzzTotalGain / fuzzSecondGain, smoothFast);
+    ramp_to(&dsp.fuzzSecondGain, fuzzSecondGain, smoothFast);
     ramp_to(&dsp.fuzzLevel, FUZZ_LEVEL_MAX * configFuzzLevel(), smoothFast);
     ramp_to(&dsp.fuzzMix,   configFuzzMix(), smoothFast);
+    // each clipper is skipped when its share of the output is under 0.1% for the whole block,
+    // so full fuzz doesn't also pay for the overdrive, and the overdrive range for the fuzz
+    bool overdriveHidden = dsp.fuzzMix.value > 0.999f && dsp.fuzzMix.smoothed > 0.999f;
+    bool fuzzSilent      = dsp.fuzzMix.value < 0.001f && dsp.fuzzMix.smoothed < 0.001f;
     ramp_to(&dsp.reverbFeedback,  REVERB_FEEDBACK_MIN + (REVERB_FEEDBACK_MAX - REVERB_FEEDBACK_MIN) * configReverbDecay(), smoothFast);
     ramp_to(&dsp.reverbMix,       configReverbMix(), smoothFast);
     // a changing line length bends the pitch of the tail, and every pass bends it again. so the size
@@ -675,8 +756,6 @@ void dsp_block(const int32_t *in, int32_t *out)
         dsp.reverbSize.smoothed = dsp.reverbSize.value = sizeTarget;
         dsp.reverbSize.step = 0.0f;
     }
-    ramp_to(&dsp.driveCompressorMakeup, powf(DRIVE_COMPRESSOR_MAKEUP_MAX, configDriveCompressorMakeup()), smoothFast);
-    ramp_to(&dsp.driveCompressorMix,    configDriveCompressorMix(), smoothFast);
     ramp_to(&dsp.masterMix,        configMasterMix(), smoothFast);
     ramp_to(&dsp.outputGain,       powf(OUTPUT_GAIN_MAX, 2.0f * configOutputGain() - 1.0f), smoothFast);
 
@@ -693,26 +772,20 @@ void dsp_block(const int32_t *in, int32_t *out)
     dsp.panStep      += smoothFast * (PAN_STEP_MAX * configPanSpeed() - dsp.panStep);
     dsp.overdriveTone += smoothFast * (configOverdriveTone() - dsp.overdriveTone);
     dsp.fuzzTone += smoothFast * (configFuzzTone() - dsp.fuzzTone);
+    dsp.fuzzAmount += smoothFast * (configFuzzGain() - dsp.fuzzAmount);
+    dsp.fuzzHighpassCoeff = ONEPOLE_COEFF(FUZZ_HIGHPASS_MIN_HZ + (FUZZ_HIGHPASS_MAX_HZ - FUZZ_HIGHPASS_MIN_HZ) * dsp.fuzzAmount);
+    dsp.fuzzCouplingCoeff = ONEPOLE_COEFF_2X(FUZZ_COUPLING_MIN_HZ + (FUZZ_COUPLING_MAX_HZ - FUZZ_COUPLING_MIN_HZ) * dsp.fuzzAmount);
+    dsp.fuzzShelfCut      = FUZZ_SHELF_CUT_MAX * dsp.fuzzAmount;
+    // the noise estimate starts high and falls to the real floor, it only creeps upwards
+    if (smoothFast == 1.0f) dsp.sustainNoise = FUZZ_SUSTAIN_NOISE_MAX;
+    dsp.sustainMax += smoothFast * (1.0f + (FUZZ_SUSTAIN_GAIN_MAX - 1.0f) * configFuzzSustain() - dsp.sustainMax);
     dsp.reverbTone    += smoothFast * (configReverbTone() - dsp.reverbTone);
-    dsp.driveCompressorThreshold += smoothFast * (DRIVE_COMPRESSOR_THRESHOLD_MIN * powf(DRIVE_COMPRESSOR_THRESHOLD_MAX / DRIVE_COMPRESSOR_THRESHOLD_MIN, configDriveCompressorThreshold()) - dsp.driveCompressorThreshold);
-    dsp.driveCompressorRatio     += smoothFast * (DRIVE_COMPRESSOR_RATIO_MIN * powf(DRIVE_COMPRESSOR_RATIO_MAX / DRIVE_COMPRESSOR_RATIO_MIN, configDriveCompressorRatio()) - dsp.driveCompressorRatio);
     dsp.outputTone          += smoothFast * (configOutputTone() - dsp.outputTone);
 
     float tiltHighGain = powf(OUTPUT_TILT_MAX, 2.0f * dsp.outputTone - 1.0f);
     float tiltLowGain  = 1.0f / tiltHighGain;
 
-    // mid/high band gain: the boost, less the compression, faded in by the amount
-    dsp.highCompressorAmount += smoothFast * (configHighCompressorAmount() - dsp.highCompressorAmount);
-    float highCompressorOver = dsp.highCompressorEnvelope / HIGH_COMPRESSOR_THRESHOLD;
-    float highCompressorReduction = (highCompressorOver > 1.0f) ? powf(highCompressorOver, 1.0f / HIGH_COMPRESSOR_RATIO - 1.0f) : 1.0f;
-    ramp_to(&dsp.highCompressorGain, 1.0f + dsp.highCompressorAmount * (HIGH_COMPRESSOR_BOOST * highCompressorReduction - 1.0f), 1.0f);
 
-    // drive compressor gain: from the level tracked up to the end of the last block
-    float driveCompressorOver  = dsp.driveCompressorEnvelope / dsp.driveCompressorThreshold;
-    float driveCompressorGain = (driveCompressorOver > 1.0f) ? powf(driveCompressorOver, 1.0f / dsp.driveCompressorRatio - 1.0f) : 1.0f;
-    ramp_to(&dsp.driveCompressorGain, driveCompressorGain, 1.0f);
-    float driveCompressorAttackCoeff  = ENVELOPE_COEFF(DRIVE_COMPRESSOR_ATTACK_MIN * powf(DRIVE_COMPRESSOR_ATTACK_MAX / DRIVE_COMPRESSOR_ATTACK_MIN, configDriveCompressorAttack()));
-    float driveCompressorReleaseCoeff = ENVELOPE_COEFF(DRIVE_COMPRESSOR_RELEASE_MIN * powf(DRIVE_COMPRESSOR_RELEASE_MAX / DRIVE_COMPRESSOR_RELEASE_MIN, configDriveCompressorRelease()));
 
     // chorus LFO: updated per block, channels 90 degrees apart for stereo spread
     dsp.lfoPhase += dsp.chorusRate * ((float)FRAMES / SAMPLE_SPEED);
@@ -741,14 +814,12 @@ void dsp_block(const int32_t *in, int32_t *out)
         float overdriveLevel   = ramp_next(&dsp.overdriveLevel);
         float overdriveMix     = ramp_next(&dsp.overdriveMix);
         float fuzzGain   = ramp_next(&dsp.fuzzGain);
+        float fuzzSecondGain = ramp_next(&dsp.fuzzSecondGain);
         float fuzzLevel  = ramp_next(&dsp.fuzzLevel);
         float fuzzMix    = ramp_next(&dsp.fuzzMix);
         float reverbFeedback   = ramp_next(&dsp.reverbFeedback);
         float reverbMix        = ramp_next(&dsp.reverbMix);
         float reverbSize       = ramp_next(&dsp.reverbSize);
-        float driveCompressorGainNow   = ramp_next(&dsp.driveCompressorGain);
-        float driveCompressorMakeup    = ramp_next(&dsp.driveCompressorMakeup);
-        float driveCompressorMix       = ramp_next(&dsp.driveCompressorMix);
         float masterMix           = ramp_next(&dsp.masterMix);
         float outputGain          = ramp_next(&dsp.outputGain);
 
@@ -757,25 +828,22 @@ void dsp_block(const int32_t *in, int32_t *out)
         float input = raw - dsp.dcInputPrevious + DC_BLOCK_POLE * dsp.dcOutputPrevious;
         dsp.dcInputPrevious = raw;
         dsp.dcOutputPrevious = input;
-        float dry = input;
+        float clipperInput = input;
 
-        float inputLevel = fabsf(input);
-        dsp.driveCompressorEnvelope += ((inputLevel > dsp.driveCompressorEnvelope) ? driveCompressorAttackCoeff : driveCompressorReleaseCoeff) * (inputLevel - dsp.driveCompressorEnvelope);
-        input += driveCompressorMix * (driveCompressorGainNow * driveCompressorMakeup * input - input);
-
-        float compressed = input;
-
-        // delay the dry paths by the clippers' oversampling latency
+        // delay the dry path by the clippers' oversampling latency
         uint32_t alignedRead = (dsp.alignedIndex + 1u == OVERSAMPLE_LATENCY + 1u) ? 0u : dsp.alignedIndex + 1u;
-        dsp.alignedDry[dsp.alignedIndex]        = dry;
-        dsp.alignedCompressed[dsp.alignedIndex] = compressed;
-        dry   = dsp.alignedDry[alignedRead];
-        input = dsp.alignedCompressed[alignedRead];
+        dsp.alignedDry[dsp.alignedIndex] = input;
+        float dry = dsp.alignedDry[alignedRead];
+        input = dry;
         dsp.alignedIndex = alignedRead;
 
-        input += overdriveMix * (overdrive_process(compressed, overdriveGain, overdriveLevel, overdriveToneCoeff) - input);
-        // fuzz takes the compressed signal, not the overdrive output
-        input += fuzzMix * (fuzz_process(compressed, fuzzGain, fuzzLevel, fuzzToneCoeff) - input);
+        if (!overdriveHidden) {
+            input += overdriveMix * (overdrive_process(clipperInput, overdriveGain, overdriveLevel, overdriveToneCoeff) - input);
+        }
+        // fuzz takes the input signal, not the overdrive output
+        if (!fuzzSilent) {
+            input += fuzzMix * (fuzz_process(fuzz_sustain(clipperInput), fuzzGain, fuzzSecondGain, fuzzLevel, fuzzToneCoeff) - input);
+        }
 
         // chorus: two lines, each feeding the other
         float chorusLeft  = chorus_read(chorusLineLeft, chorusDelayLeft);
@@ -793,11 +861,16 @@ void dsp_block(const int32_t *in, int32_t *out)
         if (mode == STEREO_DISABLED) {
             chorusLeft = chorusRight = 0.5f * (chorusLeft + chorusRight);
         }
-        // soften the top of the wet signal, like an analog chorus
-        dsp.chorusWetLeft  += ONEPOLE_COEFF(CHORUS_WET_HZ) * (chorusLeft - dsp.chorusWetLeft);
-        dsp.chorusWetRight += ONEPOLE_COEFF(CHORUS_WET_HZ) * (chorusRight - dsp.chorusWetRight);
-        chorusLeft  = dsp.chorusWetLeft;
-        chorusRight = dsp.chorusWetRight;
+        // like an analog chorus: the wet signal is rolled off steeply on top and thinned in the lows,
+        // so it sits behind the dry and chords don't get woolly as the pitch moves
+        dsp.chorusWetLeft        += ONEPOLE_COEFF(CHORUS_WET_HZ) * (chorusLeft - dsp.chorusWetLeft);
+        dsp.chorusWetRight       += ONEPOLE_COEFF(CHORUS_WET_HZ) * (chorusRight - dsp.chorusWetRight);
+        dsp.chorusWetSecondLeft  += ONEPOLE_COEFF(CHORUS_WET_HZ) * (dsp.chorusWetLeft - dsp.chorusWetSecondLeft);
+        dsp.chorusWetSecondRight += ONEPOLE_COEFF(CHORUS_WET_HZ) * (dsp.chorusWetRight - dsp.chorusWetSecondRight);
+        dsp.chorusWetLowLeft     += ONEPOLE_COEFF(CHORUS_WET_HIGHPASS_HZ) * (dsp.chorusWetSecondLeft - dsp.chorusWetLowLeft);
+        dsp.chorusWetLowRight    += ONEPOLE_COEFF(CHORUS_WET_HIGHPASS_HZ) * (dsp.chorusWetSecondRight - dsp.chorusWetLowRight);
+        chorusLeft  = dsp.chorusWetSecondLeft - dsp.chorusWetLowLeft;
+        chorusRight = dsp.chorusWetSecondRight - dsp.chorusWetLowRight;
         float mixedLeft  = input + chorusMix * (chorusLeft - input);
         float mixedRight = input + chorusMix * (chorusRight - input);
 
@@ -843,16 +916,6 @@ void dsp_block(const int32_t *in, int32_t *out)
 
         float finalLeft  = dry + masterMix * (outLeft + reverbMix * reverbLeft - dry);
         float finalRight = dry + masterMix * (outRight + reverbMix * reverbRight - dry);
-        // mid/high band: split off with a low pass, tracked, then boosted and compressed
-        float highCompressorGain = ramp_next(&dsp.highCompressorGain);
-        dsp.highCompressorLowLeft  += ONEPOLE_COEFF(HIGH_COMPRESSOR_SPLIT_HZ) * (finalLeft - dsp.highCompressorLowLeft);
-        dsp.highCompressorLowRight += ONEPOLE_COEFF(HIGH_COMPRESSOR_SPLIT_HZ) * (finalRight - dsp.highCompressorLowRight);
-        float highLeft  = finalLeft - dsp.highCompressorLowLeft;
-        float highRight = finalRight - dsp.highCompressorLowRight;
-        float highLevel = fmaxf(fabsf(highLeft), fabsf(highRight));
-        dsp.highCompressorEnvelope += ((highLevel > dsp.highCompressorEnvelope) ? ENVELOPE_COEFF(HIGH_COMPRESSOR_ATTACK) : ENVELOPE_COEFF(HIGH_COMPRESSOR_RELEASE)) * (highLevel - dsp.highCompressorEnvelope);
-        finalLeft  = dsp.highCompressorLowLeft + highCompressorGain * highLeft;
-        finalRight = dsp.highCompressorLowRight + highCompressorGain * highRight;
 
         finalLeft  = output_tilt(finalLeft, &dsp.outputLowLeft, tiltLowGain, tiltHighGain);
         finalRight = output_tilt(finalRight, &dsp.outputLowRight, tiltLowGain, tiltHighGain);

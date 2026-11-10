@@ -21,25 +21,6 @@
 /// @brief cutoff reduction at full darkening
 #define RECENCY_MAXDARK 0.6f
 
-/// @brief level where compression starts at threshold = 0, -40 dB
-#define DRIVE_COMPRESSOR_THRESHOLD_MIN 0.01f
-/// @brief level where compression starts at threshold = 1, 0 dB
-#define DRIVE_COMPRESSOR_THRESHOLD_MAX 1.0f
-/// @brief ratio at config = 0, no compression
-#define DRIVE_COMPRESSOR_RATIO_MIN 1.0f
-/// @brief ratio at config = 1
-#define DRIVE_COMPRESSOR_RATIO_MAX 20.0f
-/// @brief attack time at config = 0, seconds. gain updates per block, so about 1 ms at best
-#define DRIVE_COMPRESSOR_ATTACK_MIN 0.0005f
-/// @brief attack time at config = 1, seconds
-#define DRIVE_COMPRESSOR_ATTACK_MAX 0.05f
-/// @brief release time at config = 0, seconds
-#define DRIVE_COMPRESSOR_RELEASE_MIN 0.03f
-/// @brief release time at config = 1, seconds
-#define DRIVE_COMPRESSOR_RELEASE_MAX 1.0f
-/// @brief output gain at makeup = 1, 24 dB
-#define DRIVE_COMPRESSOR_MAKEUP_MAX 16.0f
-
 /// @brief high pass before the clipping
 #define OVERDRIVE_HIGHPASS_HZ 60.0f
 /// @brief centre of the mid boost before the clipping
@@ -50,36 +31,81 @@
 /// @brief gain into the clipping at drive = 0
 #define OVERDRIVE_GAIN_MIN 1.0f
 /// @brief gain into the clipping at drive = 1
-#define OVERDRIVE_GAIN_MAX 30.0f
+#define OVERDRIVE_GAIN_MAX 50.0f
 /// @brief low-pass cutoff after the clipping at tone = 0
 #define OVERDRIVE_TONE_MIN_HZ 1000.0f
 /// @brief low-pass cutoff at tone = 1, as a multiple of the minimum
 #define OVERDRIVE_TONE_RATIO 8.0f
 /// @brief low shelf after the clipping, restores the body lost to the high pass
-#define OVERDRIVE_BASS_HZ 250.0f
+#define OVERDRIVE_BASS_HZ 350.0f
 /// @brief low shelf gain, 6 dB
-#define OVERDRIVE_BASS_BOOST 1.2f
+#define OVERDRIVE_BASS_BOOST 1.6f
 /// @brief output gain at level = 1
 #define OVERDRIVE_LEVEL_MAX 0.6f
 
-/// @brief high pass before the fuzz, deep lows only
-#define FUZZ_HIGHPASS_HZ 40.0f
+/// @brief high pass before the fuzz at fuzz gain = 0, deep lows only
+#define FUZZ_HIGHPASS_MIN_HZ 50.0f
+/// @brief high pass before the fuzz at fuzz gain = 1, keeps the pick's push from thumping
+#define FUZZ_HIGHPASS_MAX_HZ 160.0f
 /// @brief gain into the fuzz at gain = 0
 #define FUZZ_GAIN_MIN 4.0f
 /// @brief gain into the fuzz at gain = 1
 #define FUZZ_GAIN_MAX 160.0f
-/// @brief offset added before the clip, so one half of the wave clips first
-#define FUZZ_BIAS 0.55f
-/// @brief high pass after the clip that removes the offset the bias leaves
+/// @brief offset added before the first clip, so one half of the wave clips first
+#define FUZZ_BIAS 0.50f
+/// @brief share of the fuzz gain, in dB, given to the second stage. less = more of the biased first stage's character
+#define FUZZ_SECOND_SHARE 0.35f
+/// @brief high pass between the stages, like a coupling capacitor, at fuzz gain = 0
+#define FUZZ_COUPLING_MIN_HZ 100.0f
+/// @brief high pass between the stages at fuzz gain = 1
+#define FUZZ_COUPLING_MAX_HZ 100.0f
+/// @brief low pass between the stages, rounds the first stage's edges
+#define FUZZ_INTERSTAGE_HZ 2500.0f
+/// @brief high pass after the clipping that removes any offset left
 #define FUZZ_DC_HZ 20.0f
+/// @brief low shelf cut after the clipping, the clipping rebuilds lows the high passes take out
+#define FUZZ_SHELF_HZ 200.0f
+/// @brief share of the lows removed at fuzz gain = 1. 0.4 = 4.4 dB
+#define FUZZ_SHELF_CUT_MAX 0.4f
 /// @brief tone low-pass cutoff at tone = 0
 #define FUZZ_TONE_MIN_HZ 3000.0f
 /// @brief tone low-pass cutoff at tone = 1, as a multiple of the minimum
 #define FUZZ_TONE_RATIO 3.0f
 /// @brief fixed 2-pole low pass after the tone, takes the fizz off
-#define FUZZ_LOWPASS_HZ 4500.0f
+#define FUZZ_LOWPASS_HZ 5500.0f
 /// @brief output gain at level = 1
-#define FUZZ_LEVEL_MAX 0.6f
+#define FUZZ_LEVEL_MAX 0.3f
+
+/// @brief most gain the sustainer adds into the fuzz at sustain = 1, 30 dB
+#define FUZZ_SUSTAIN_GAIN_MAX 30.0f
+/// @brief the sustainer only boosts and listens below this, 2-pole, so hiss and whine aren't lifted
+#define FUZZ_SUSTAIN_BAND_HZ 1500.0f
+/// @brief how fast the held pick level falls, dB per second. lower = longer sustain
+#define FUZZ_SUSTAIN_DECAY_DB 1.0f
+/// @brief once at the most gain, the gain holds for this much more decay, then the note is over
+#define FUZZ_SUSTAIN_HOLD_RATIO 6.0f
+/// @brief the note starts trailing off this far over the note floor (FUZZ_SUSTAIN_MARGIN over the noise)
+#define FUZZ_SUSTAIN_TRAIL_START 4.0f
+/// @brief while trailing off the gain falls this fast, dB per second. lower = longer trail, more noise
+#define FUZZ_SUSTAIN_TRAIL_DB 10.0f
+/// @brief lowest noise floor estimate, -90 dBFS
+#define FUZZ_SUSTAIN_FLOOR 0.00003f
+/// @brief highest noise floor estimate, -40 dBFS, so constant playing can't switch the sustain off
+#define FUZZ_SUSTAIN_NOISE_MAX 0.01f
+/// @brief noise floor estimate: fall time in gaps, and rise while playing in dB per second
+#define FUZZ_SUSTAIN_NOISE_FALL_MS 100.0f
+#define FUZZ_SUSTAIN_NOISE_RISE_DB 0.5f
+/// @brief a note is held only while this far over the noise floor, 3 = 9.5 dB. higher = lets go sooner, less noise
+#define FUZZ_SUSTAIN_MARGIN 3.0f
+/// @brief level detector attack and release
+#define FUZZ_SUSTAIN_ATTACK_MS 0.5f
+#define FUZZ_SUSTAIN_RELEASE_MS 40.0f
+/// @brief slow detector for spotting a new pick
+#define FUZZ_SUSTAIN_ONSET_MS 20.0f
+/// @brief a new pick: the fast level jumps this far above the slow one
+#define FUZZ_SUSTAIN_ONSET_RATIO 1.5f
+/// @brief smoothing of the sustain gain, keeps the detector ripple out of the note
+#define FUZZ_SUSTAIN_SMOOTH_MS 10.0f
 
 /// @brief chorus line samples per channel
 #define CHORUS_LENGTH 4096u
@@ -96,9 +122,11 @@
 /// @brief crossfeed at strength = 1, must stay below 1
 #define CHORUS_CROSSFEED_MAX 0.9f
 /// @brief low-pass in the chorus feedback, so repeats get darker
-#define CHORUS_DAMPING_HZ 5000.0f
-/// @brief low-pass on the chorus output
-#define CHORUS_WET_HZ 8000.0f
+#define CHORUS_DAMPING_HZ 3500.0f
+/// @brief 2-pole low-pass on the chorus output
+#define CHORUS_WET_HZ 4500.0f
+/// @brief gentle high-pass on the chorus output
+#define CHORUS_WET_HIGHPASS_HZ 150.0f
 /// @brief fastest change of the chorus centre delay, samples per sample. 0.0005 = under 1 cent
 #define CHORUS_CENTRE_GLIDE 0.0005f
 
@@ -121,21 +149,11 @@
 #define PAN_STEP_MAX 0.5f
 
 /// @brief split point of the output tilt
-#define OUTPUT_TILT_HZ 800.0f
+#define OUTPUT_TILT_HZ 600.0f
 /// @brief high gain at output tone = 1 and low gain at 0, 6 dB. the other side gets the inverse
-#define OUTPUT_TILT_MAX 2.0f
+#define OUTPUT_TILT_MAX 3.0f
 /// @brief output gain at output gain = 1, 12 dB. 0 gives the inverse
 #define OUTPUT_GAIN_MAX 4.0f
-/// @brief split between the lows and the boosted, compressed mid/high band
-#define HIGH_COMPRESSOR_SPLIT_HZ 600.0f
-/// @brief mid/high gain at full amount before compression, 4 dB
-#define HIGH_COMPRESSOR_BOOST 1.6f
-/// @brief mid/high level where compression starts, -26 dB
-#define HIGH_COMPRESSOR_THRESHOLD 0.15f
-#define HIGH_COMPRESSOR_RATIO 2.5f
-/// @brief high compressor times, seconds
-#define HIGH_COMPRESSOR_ATTACK 0.025f
-#define HIGH_COMPRESSOR_RELEASE 0.150f
 /// @brief output level where the safety limiter starts, 70% of full scale
 #define OUTPUT_LIMIT_KNEE 0.7f
 
