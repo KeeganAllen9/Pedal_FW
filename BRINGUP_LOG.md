@@ -944,3 +944,185 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   5.5 to 6.9 s, -70 dBFS noise 4.9 to 6.0 s, -60 dBFS 4.3 to 5.2 s; worst noise
   lift near the end +10 dB at -60 dBFS noise. Sustain is now bounded by the input
   noise itself. Builds, not yet tested on hardware.
+
+### 2026-11-10: sustainer trails off
+
+- Notes cut off suddenly at the end of the sustain. The cube noise cap and the
+  release fade are replaced by a trail: once the note is decaying (attack over)
+  and either comes within `FUZZ_SUSTAIN_TRAIL_START` of the note floor or decays
+  past the hold, the gain falls at `FUZZ_SUSTAIN_TRAIL_DB` per second from where
+  it was, until the next pick. `sustainReleased` removed; `sustainTrailing` and
+  `sustainTrail` added. The trail can't start until the attack is over, or
+  silence before a pick would start it.
+- Tried first: fading the level into the fuzz at a fixed rate. It held the gain
+  at max while a fast-dying note sank into the noise (noise held up for 2 s).
+- PC, -60 dBFS noise: ringing note (7 dB/s) full to 5.7 s then trails over about
+  2.5 s; dead-spot note (370 Hz, 30 dB/s) full to 1.6 s then trails over about
+  3.5 s (was a 25 dB drop in 0.6 s). The leftover noise fades out with the tail.
+  Builds, not yet tested on hardware.
+- Uneven sustain by note (G string 11th fret worst) is most likely the guitar's
+  dead spot: that note loses energy to the neck and reaches the noise first.
+
+### 2026-11-11: tracking compressor on the drive/fuzz, sustainer compiled out
+
+- `FUZZ_SUSTAIN_ENABLE` (0) compiles the fuzz sustainer out of the fuzz input; the
+  code is kept. `TRACKING_COMPRESSOR_ENABLE` (1) switches the new stage.
+- `tracking_compressor`, after the clippers: the threshold is
+  `TRACKING_COMPRESSOR_THRESHOLD` under the dry playing level (slow, fast attack,
+  reset on each new pick), so soft and hard playing get the same dB of compression
+  (`TRACKING_COMPRESSOR_RATIO`), with makeup bringing a note at its playing level
+  back to unity, so the decay is lifted. The drive/fuzz is then scaled so its level
+  follows `TRACKING_COMPRESSOR_LEVEL` x compressed dry level: the clippers give the
+  tone, the dry signal gives the loudness. Under the threshold the gain trails back
+  at `TRACKING_COMPRESSOR_TRAIL_DB`/s, then the playing level snaps to the current
+  level (otherwise noise got lifted again seconds later as the playing level fell
+  past it). Compression gain set per block (powf), ramped. Blend
+  `configTrackingCompressor` (drive 0.05 to 0.3).
+- PC, full drive: picks 12/24 dB softer come out 12.3/26.0 dB softer (fuzz alone:
+  0.9/4.8); hard pick within 6 dB of the attack for 1 s (test string -19 dB), then
+  trails over about 1 s; soft pick after a loud one +3.9 dB; -60 dBFS input noise
+  comes out at -72 dBFS (fuzz alone -55); level sweep 1 to 3.4 dB louder over the
+  drive range; worst block 8.7 us (was 7.5). Builds, not yet tested on hardware.
+
+### 2026-11-11: BIG REWORK: pot layout, tap tempo delay, flanger, chain order
+
+- Pots: 1 Drive (unchanged, with the tracking compressor); 2 Reverb (`potReverb`,
+  pots[1]): dry at 0, reverb fully in by 0.85, then a bigger, less diffuse room to
+  1 (echoey, new `configReverbDiffusion`, reverb_process takes the diffuser gain);
+  also brings in the tap delay repeats; 3 Modulation (`potModulation`, pots[2]):
+  dry at 0, chorus to 0.6, flanger takes over 0.6 to 0.75 (like fuzz on the drive),
+  flanger deepens to 1; 4 Tone (pots[3], PA7, was pots[2]). The old reverb/chorus
+  pot and its chorus-side reverb are gone; `potMix` stays fixed at 1. The chorus
+  configs are unchanged but read `chorusPosition()`, which maps pot 3's 0 to 0.6
+  onto the old chorus range 0.5 to 1.
+- Tap tempo delay: Nucleo B1 (PC13, active high) set up in `Init_State`, polled by
+  `Tap_Poll` in the main loop against the 1 ms HAL tick, 20 ms debounce. The delay
+  time is the average of the last 4 tap intervals (`tapDelayMs`); a gap over 2 s
+  starts a new tempo; holding 1 s clears it (that press doesn't count as a tap).
+  With no tempo set the delay send and mix fade to 0 and the time holds. Wow off.
+- New flanger (`flanger_process`): stereo 1024-sample lines, cubic read, sweep
+  0.5 to 6 ms (`FLANGER_*`), raised-cosine LFO, right side a quarter cycle behind
+  (in step in mono), low-passed feedback, skipped when its mix is ~0.
+- Chain is now drive -> fuzz -> tracking compressor -> delay -> chorus -> flanger
+  -> reverb -> output, and effects.c (configs, stages, block setup and the sample
+  loop) is laid out in that order. The delay now takes the mono drive output and
+  is the point the chain goes stereo; the chorus lines take their own side.
+- PC: all pots at 0 passes the input (only the input DC blocker's phase, -26 dB);
+  400 ms tap gives repeats at 400 ms steps; flanger notches 12 to 21 dB; pot sweeps
+  clean (no NaN, peaks under full scale); worst block 8.8 us; tap logic checked
+  with a simulated bouncing button. DTCM bss 98 KB of 128 KB. Builds, not yet
+  tested on hardware.
+
+### 2026-11-11: pot 4 moved off PA7
+
+- PA7 is the Nucleo Ethernet PHY's CRS_DV, which pulled the pot down. Pot 4
+  (Tone) is now on PB1 (Arduino A3, ADC1_INP5), same scan rank 1, so `pots[3]` is
+  unchanged. Rewire the pot wiper from PA7 to PB1.
+
+### 2026-11-11: tracking compressor simplified
+
+- Pick detection removed (onset detector, slow playing level, trail-off and
+  end-of-note snap): it only suited picking and strumming. The compressor is now
+  a plain compressor on the dry level (`TRACKING_COMPRESSOR_ATTACK_MS`/`RELEASE_MS`
+  detector, fixed `TRACKING_COMPRESSOR_RATIO` and makeup) whose only moving part is
+  the threshold: `TRACKING_COMPRESSOR_THRESHOLD` times the loudest dry level in the
+  last `TRACKING_COMPRESSOR_WINDOW_MS` (5 s), kept as the loudest in each of
+  `TRACKING_COMPRESSOR_SLICES` 100 ms slices. Makeup puts the loudest input at
+  unity, so everything quieter is lifted. Set strong for now: 20 dB under the
+  loudest, 8:1.
+- The drive/fuzz is still rescaled to follow the compressed dry level
+  (`TRACKING_COMPRESSOR_FOLLOW_DRY` 1) so harder playing comes out louder through
+  the fuzz; 0 puts the compressor gain straight on the drive/fuzz.
+- PC, full drive: hard pick within 4 dB of the attack for 1 s (test string -19
+  dB); picks 12/24 dB softer come out 12.3/26.1 dB softer; a volume swell comes
+  out dB for dB (the threshold rises with it). Within 5 s of a loud note quieter
+  playing and the noise between notes are lifted up to 17 dB, then drop back when
+  the loud note leaves the window. Builds, not yet tested on hardware.
+
+### 2026-11-11: tracking compressor reference drops off steadily
+
+- The threshold reference (`trackingReference`) is now the loudest dry input in
+  the window, but once that leaves the window it falls at
+  `TRACKING_COMPRESSOR_DROPOFF_DB` per second until it meets the loudest still in
+  it, instead of jumping down. Removes the step in the lift (and in the lifted
+  noise) when a loud note left the window.
+
+### 2026-11-11: drive output gain, mid-fuzz popping (load), idle stages skipped
+
+- `configOutputGain` (applied at the very end) is now `configDriveOutputGain`,
+  applied right after the drive stage (after the tracking compressor), with
+  `DRIVE_OUTPUT_GAIN_MAX` (was `OUTPUT_GAIN_MAX`). Recalibrated with the gain at
+  unity: the drive added 6.9 dB by drive 0.2 and dipped 1 dB around the fuzz
+  takeover; the old curve (made for the old, louder fuzz) dropped the fuzz half to
+  -8 dB. Now a smooth function holding the pot at the clean level: within about
+  1.3 dB at soft and medium playing, hard playing up to 2 dB over from 0.3 up
+  (harder playing comes out louder, by design).
+- Popping at mid-level fuzz again. PC sim of hard picks through the chain at drive
+  0.3 to 1 showed no gain spike or click (tracking gain at most 4.5 dB over the
+  body in the first 20 ms, attack peaks under 6 dB over the body), so most likely
+  load again: the 0.45 to 0.65 crossfade runs both oversampled clippers, and the
+  rework added stages that ran even at zero mix. Changes: delay, chorus and reverb
+  are skipped while they add nothing (like the flanger), and the reverb, chorus and
+  flanger lines are cleared once as each goes off so nothing frozen replays when it
+  comes back; the half-band filters use doubled ring buffers instead of a memmove
+  per sample (identical output, checked). PC block time drive 0.55 with the other
+  effects off: 7.5 us. Not yet tested on hardware: read `dspLoad` at mid fuzz.
+
+### 2026-11-11: tracking compressor moved before the fuzz
+
+- The compressor now feeds the fuzz input (compressor into fuzz) instead of
+  following both clippers; the overdrive gets the uncompressed input. It detects on
+  the input itself and runs even while the fuzz is skipped, so its threshold stays
+  current. The follow-dry rescaling of the clipper output is gone (it only made
+  sense after the clippers), with `TRACKING_COMPRESSOR_LEVEL`, `_FOLLOW_DRY` and the
+  wet detector.
+- `configDriveOutputGain` recalibrated for medium playing (now within 0.5 dB of
+  clean across the pot); `DRIVE_OUTPUT_GAIN_MAX` 4 to 8 (+-18 dB), as the fuzz end
+  needs 14 dB off.
+- PC, full drive: hard pick held within 1 dB of the attack for 2 s (was -18.6 dB at
+  2 s); picks 12/24 dB softer come out 0.9/5.0 dB softer (was 12.3/26.1), so soft
+  playing is about 7 dB over clean at full fuzz and hard about 10 dB under; with
+  -60 dBFS input noise the noise out at full fuzz is -54 dBFS (was -72.6 with the
+  rescaling). Builds, not yet tested on hardware.
+
+### 2026-11-11: drive follower after the clippers, compressor attack, no pick attack at high fuzz
+
+- New `drive_follow` stage after the clippers (`DRIVE_FOLLOW_ENABLE`, `DRIVE_FOLLOW_*`,
+  `configDriveFollow`): rescales the drive/fuzz so its level follows the tracking
+  compressor's output (the compressed fuzz input, delayed by `OVERSAMPLE_LATENCY` in
+  `alignedCompressed` so a pick doesn't reach the reference before the clipped
+  signal). The compressor stays in front of the fuzz; harder playing comes out
+  louder again, with the compressor's sustain.
+- Tracking compressor gain is now worked out every sample against the per-block
+  threshold (was per block and ramped), drops at once and only rises smoothly, so a
+  pick after something quiet isn't let through at the full makeup. `powf` per
+  sample replaced by `fast_log2` / `fast_exp2` (within 0.003 dB; a first version
+  was ln-based and off by 1.2 dB).
+- The follower's reference attack slows with the fuzz (`configDriveFollowAttack`,
+  `DRIVE_FOLLOW_ATTACK_MS` 1 to `DRIVE_FOLLOW_ATTACK_FUZZ_MS` 25 over drive 0.45 to
+  1) while its drive/fuzz detector stays fast, so the fuzz's pick burst is divided
+  back down: attack peak vs body +5 dB at drive 0.3, +3.4 at 0.55, -0.1 at 0.8,
+  -0.7 at 1.
+- `configDriveOutputGain` refitted: medium playing within 0.2 dB of clean across
+  the pot, soft and hard within about 2 dB. PC, full drive: picks 12/24 dB softer
+  come out 12.3/26.0 dB softer; hard pick -3.3 dB at 1 s (dry test string -19).
+  Block time drive 0.55, rest off 7.6 us. Builds, not yet tested on hardware.
+
+### 2026-11-12: fuzz input normalized, compressor reference without a window
+
+- Guitar volume changed how hard the fuzz clipped. The tracking compressor's
+  output into the fuzz is now scaled (`fuzzInputGain`, per block, ramped) so its
+  recent peak sits at `FUZZ_INPUT_LEVEL`, within `FUZZ_INPUT_GAIN_MIN`/`MAX`. The
+  drive follower still follows the level before this gain, so the output still
+  tracks the guitar volume. PC, drive 1, steady note at -30/-20/-10 dBFS: 2-6 kHz
+  share -20.2 dB at all three (was -52.9/-26.1/-19.4), output still 10 dB per 10 dB.
+- Sustain dropped away when the loudest input left the 1.25 s window (decay went
+  from about 3 to about 7 dB/s). The window, slices and dropoff are replaced by a
+  reference that follows each peak and falls at a steady
+  `TRACKING_COMPRESSOR_REFERENCE_FALL_DB` (3 dB/s): a ringing note (7 dB/s) now
+  decays at a constant 4 dB/s.
+- Cost: after a long silence the reference falls to the noise and the input gain
+  lifts it into the fuzz. `FUZZ_INPUT_GAIN_MAX` 10 (+20 dB) as the trade: clipping
+  the same down to -30 dBFS peaks, -60 dBFS noise comes out at -55 dBFS at full
+  fuzz (-63 before the normalization, -50 uncapped). Builds, not yet tested on
+  hardware.

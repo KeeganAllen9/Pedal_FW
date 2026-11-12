@@ -16,6 +16,13 @@
 /// @brief 1 = skip the effects, copy the left input to both outputs
 #define DSP_PASSTHROUGH 0
 
+/// @brief 1 = the fuzz sustainer (fuzz_sustain) feeds the fuzz. off: replaced by the tracking compressor
+#define FUZZ_SUSTAIN_ENABLE 0
+/// @brief 1 = the tracking compressor into the fuzz
+#define TRACKING_COMPRESSOR_ENABLE 1
+/// @brief 1 = the drive follower after the clippers: the drive/fuzz output level follows the compressed input
+#define DRIVE_FOLLOW_ENABLE 1
+
 /// @brief feedback passes at which repeats reach full darkening
 #define RECENCY_FULL 12.0f
 /// @brief cutoff reduction at full darkening
@@ -76,18 +83,59 @@
 /// @brief output gain at level = 1
 #define FUZZ_LEVEL_MAX 0.3f
 
+/// @brief tracking compressor (into the fuzz) threshold, as a fraction of the recent peak input.
+/// 0.02 = 34 dB under it. lower = more sustain: a decaying note is lifted by up to
+/// (1 - 1/ratio) times this depth, 23 dB at ratio 3
+#define TRACKING_COMPRESSOR_THRESHOLD 0.02f
+/// @brief compression ratio above the threshold
+#define TRACKING_COMPRESSOR_RATIO 3.0f
+/// @brief the reference follows each input peak, then falls this fast, dB per second. lower = more
+/// sustain, but quieter playing after a loud passage is lifted for longer
+#define TRACKING_COMPRESSOR_REFERENCE_FALL_DB 3.0f
+/// @brief fuzz input peak, whatever the guitar volume, so the fuzz clips the same
+#define FUZZ_INPUT_LEVEL 0.2f
+/// @brief limits of the fuzz input gain, +20 dB and -20 dB. the most sets how far the guitar can be turned
+/// down before the fuzz cleans up (peaks of about -30 dBFS), and how much noise is lifted into the fuzz
+/// after a long silence. higher = cleans up later, noisier
+#define FUZZ_INPUT_GAIN_MAX 10.0f
+#define FUZZ_INPUT_GAIN_MIN 0.1f
+/// @brief level detectors (compressor attack and release)
+#define TRACKING_COMPRESSOR_ATTACK_MS 15.0f
+#define TRACKING_COMPRESSOR_RELEASE_MS 80.0f
+/// @brief smoothing of the gain, keeps the detector ripple out of the tone
+#define TRACKING_COMPRESSOR_SMOOTH_MS 3.0f
+/// @brief gain limits on the fuzz input, +24 dB and -30 dB
+#define TRACKING_COMPRESSOR_GAIN_MAX 16.0f
+#define TRACKING_COMPRESSOR_GAIN_MIN 0.03f
+
+/// @brief drive follower: drive/fuzz output peak against the compressed input peak. 1.74 = +4.8 dB
+#define DRIVE_FOLLOW_LEVEL 1.74f
+/// @brief drive follower level detectors. the reference attack slows to DRIVE_FOLLOW_ATTACK_FUZZ_MS
+/// at full fuzz, taking the pick out of the attack
+#define DRIVE_FOLLOW_ATTACK_MS 1.0f
+#define DRIVE_FOLLOW_ATTACK_FUZZ_MS 25.0f
+#define DRIVE_FOLLOW_RELEASE_MS 50.0f
+/// @brief smoothing of the follower gain, keeps the detector ripple out of the tone
+#define DRIVE_FOLLOW_SMOOTH_MS 3.0f
+/// @brief follower gain limits, +24 dB and -30 dB
+#define DRIVE_FOLLOW_GAIN_MAX 16.0f
+#define DRIVE_FOLLOW_GAIN_MIN 0.03f
+
+/// @brief drive stage output gain at config = 1, 18 dB. 0 gives the inverse
+#define DRIVE_OUTPUT_GAIN_MAX 8.0f
+
 /// @brief most gain the sustainer adds into the fuzz at sustain = 1, 30 dB
 #define FUZZ_SUSTAIN_GAIN_MAX 30.0f
 /// @brief the sustainer only boosts and listens below this, 2-pole, so hiss and whine aren't lifted
 #define FUZZ_SUSTAIN_BAND_HZ 1500.0f
 /// @brief how fast the held pick level falls, dB per second. lower = longer sustain
 #define FUZZ_SUSTAIN_DECAY_DB 1.0f
-/// @brief once at the most gain, the gain holds for this much more decay, then the note is over
+/// @brief once at the most gain, the gain holds for this much more decay, then the note trails off
 #define FUZZ_SUSTAIN_HOLD_RATIO 6.0f
 /// @brief the note starts trailing off this far over the note floor (FUZZ_SUSTAIN_MARGIN over the noise)
 #define FUZZ_SUSTAIN_TRAIL_START 4.0f
 /// @brief while trailing off the gain falls this fast, dB per second. lower = longer trail, more noise
-#define FUZZ_SUSTAIN_TRAIL_DB 10.0f
+#define FUZZ_SUSTAIN_TRAIL_DB 6.0f
 /// @brief lowest noise floor estimate, -90 dBFS
 #define FUZZ_SUSTAIN_FLOOR 0.00003f
 /// @brief highest noise floor estimate, -40 dBFS, so constant playing can't switch the sustain off
@@ -130,6 +178,20 @@
 /// @brief fastest change of the chorus centre delay, samples per sample. 0.0005 = under 1 cent
 #define CHORUS_CENTRE_GLIDE 0.0005f
 
+/// @brief flanger line samples per channel, a power of two, 21 ms
+#define FLANGER_LENGTH 1024u
+/// @brief shortest flanger delay, 0.5 ms: the top of the sweep
+#define FLANGER_DELAY_MIN (0.0005f * SAMPLE_SPEED)
+/// @brief longest flanger delay at depth = 1, 6 ms: the bottom of the sweep
+#define FLANGER_DELAY_MAX (0.006f * SAMPLE_SPEED)
+/// @brief flanger LFO rate at speed = 0 and 1, Hz
+#define FLANGER_RATE_MIN 0.1f
+#define FLANGER_RATE_MAX 0.6f
+/// @brief flanger feedback at feedback = 1, must stay below 1
+#define FLANGER_FEEDBACK_MAX 0.75f
+/// @brief low-pass in the flanger feedback, keeps the resonance from whistling
+#define FLANGER_DAMPING_HZ 6000.0f
+
 /// @brief delay line samples, 1.67 s. uses 5 bytes per sample in AXI SRAM (512 KB)
 #define DELAY_LENGTH 80000u
 /// @brief delay feedback at sustain = 1
@@ -152,8 +214,6 @@
 #define OUTPUT_TILT_HZ 600.0f
 /// @brief high gain at output tone = 1 and low gain at 0, 6 dB. the other side gets the inverse
 #define OUTPUT_TILT_MAX 3.0f
-/// @brief output gain at output gain = 1, 12 dB. 0 gives the inverse
-#define OUTPUT_GAIN_MAX 4.0f
 /// @brief output level where the safety limiter starts, 70% of full scale
 #define OUTPUT_LIMIT_KNEE 0.7f
 

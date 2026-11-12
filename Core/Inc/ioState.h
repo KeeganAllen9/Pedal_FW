@@ -41,6 +41,13 @@ extern volatile float pots[LINPOT_COUNT];
 /// @brief battery divider as a fraction of ADC full scale
 extern volatile float battLevel;
 
+/// @brief delay time set by the tap tempo button, ms. 0 = no delay set
+extern volatile float tapDelayMs;
+
+/// @brief reads the tap tempo button (Nucleo B1, PC13) and updates tapDelayMs. call often from the
+/// main loop: presses are timed to the 1 ms HAL tick
+void Tap_Poll(void);
+
 /// @brief calibrates the ADC, starts the pot scan and waits for the first result.
 /// call after the MX_ inits and before audio starts
 void Init_State(void);

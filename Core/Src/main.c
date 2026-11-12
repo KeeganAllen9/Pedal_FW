@@ -292,6 +292,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     audio_watchdog();
+    Tap_Poll();
   }
   /* USER CODE END 3 */
 }

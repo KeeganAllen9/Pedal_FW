@@ -32,7 +32,7 @@ volatile bool effectEnabled = false;
 
 /// @brief pots[] entry fed by each scan rank, -1 = not a pot
 static const int8_t ADC_RANK_TO_POT[ADC_CHANNEL_COUNT] = {
-    3,  // ch7  PA7 pot_4
+    3,  // ch5  PB1 pot_4
     1,  // ch18 PA4 pot_2
     0,  // ch15 PA3 pot_1
     2,  // ch19 PA5 pot_3
@@ -86,7 +86,98 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
     adcFirstScanDone = true;
 }
 
+// tap tempo -------------------------------------------------------------
+
+/// @brief tap tempo button: Nucleo B1 on PC13, high when pressed, pulled down on the board
+#define TAP_BUTTON_PORT GPIOC
+#define TAP_BUTTON_PIN  GPIO_PIN_13
+#define TAP_BUTTON_PRESSED GPIO_PIN_SET
+/// @brief a change must hold this long to count, ms
+#define TAP_DEBOUNCE_MS 20u
+/// @brief taps further apart than this start a new tempo, ms. a little over the longest delay
+#define TAP_MAX_INTERVAL_MS 2000u
+/// @brief shortest delay a tap can set, ms
+#define TAP_MIN_INTERVAL_MS 60u
+/// @brief holding the button this long clears the delay, ms
+#define TAP_HOLD_MS 1000u
+/// @brief tap intervals averaged for the delay time
+#define TAP_AVERAGE_COUNT 4u
+
+volatile float tapDelayMs = 0.0f;
+
+/// @brief debounced button state and the time of its last change
+static bool tapPressed = false;
+static uint32_t tapChangedAt = 0u;
+/// @brief raw state waiting out the debounce, and when it first appeared
+static bool tapCandidate = false;
+static uint32_t tapCandidateAt = 0u;
+/// @brief time of the last tap, valid while tapHaveLast
+static uint32_t tapLastAt = 0u;
+static bool tapHaveLast = false;
+/// @brief this press has cleared the delay, it doesn't count as a tap
+static bool tapHoldUsed = false;
+/// @brief the last few tap intervals, ms
+static uint32_t tapIntervals[TAP_AVERAGE_COUNT];
+static uint32_t tapIntervalCount = 0u;
+static uint32_t tapIntervalNext = 0u;
+
+/// @brief a debounced press at time now: times it against the last tap and averages the intervals
+static void tap_pressed(uint32_t now) {
+    if (tapHaveLast && now - tapLastAt <= TAP_MAX_INTERVAL_MS && now - tapLastAt >= TAP_MIN_INTERVAL_MS) {
+        tapIntervals[tapIntervalNext] = now - tapLastAt;
+        tapIntervalNext = (tapIntervalNext + 1u) % TAP_AVERAGE_COUNT;
+        if (tapIntervalCount < TAP_AVERAGE_COUNT) tapIntervalCount++;
+        uint32_t sum = 0u;
+        for (uint32_t k = 0u; k < tapIntervalCount; k++) sum += tapIntervals[k];
+        tapDelayMs = (float)sum / (float)tapIntervalCount;
+    } else {
+        // too long since the last tap: this one starts a new tempo
+        tapIntervalCount = 0u;
+        tapIntervalNext = 0u;
+    }
+    tapLastAt = now;
+    tapHaveLast = true;
+}
+
+void Tap_Poll(void) {
+    uint32_t now = HAL_GetTick();
+    bool raw = HAL_GPIO_ReadPin(TAP_BUTTON_PORT, TAP_BUTTON_PIN) == TAP_BUTTON_PRESSED;
+
+    // a change counts once it has held for the debounce time, timed from when it first appeared
+    if (raw != tapPressed) {
+        if (raw != tapCandidate) {
+            tapCandidate = raw;
+            tapCandidateAt = now;
+        } else if (now - tapCandidateAt >= TAP_DEBOUNCE_MS) {
+            tapPressed = raw;
+            tapChangedAt = tapCandidateAt;
+            if (tapPressed) {
+                tapHoldUsed = false;
+                tap_pressed(tapChangedAt);
+            }
+        }
+    } else {
+        tapCandidate = raw;
+    }
+
+    // held: clear the delay. the press that cleared it can't start a new tempo
+    if (tapPressed && !tapHoldUsed && now - tapChangedAt >= TAP_HOLD_MS) {
+        tapHoldUsed = true;
+        tapDelayMs = 0.0f;
+        tapHaveLast = false;
+        tapIntervalCount = 0u;
+        tapIntervalNext = 0u;
+    }
+}
+
 void Init_State(void) {
+    // tap tempo button. MX_GPIO_Init has already clocked GPIOC
+    GPIO_InitTypeDef tapConfig = {0};
+    tapConfig.Pin  = TAP_BUTTON_PIN;
+    tapConfig.Mode = GPIO_MODE_INPUT;
+    tapConfig.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(TAP_BUTTON_PORT, &tapConfig);
+
     if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK) {
         Error_Handler();
     }
