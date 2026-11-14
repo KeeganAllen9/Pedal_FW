@@ -12,10 +12,10 @@
 ALWAYS_INLINE float potDrive(void) { return pots[0]; }
 
 /// @brief pot 2, "Reverb": dry at 0, rising to a big echoey reverb. also brings in the tap delay
-ALWAYS_INLINE float potReverb(void) { return pots[1]; }
+ALWAYS_INLINE float potReverb(void) { return 0.55f; }
 
 /// @brief pot 3, "Modulation": dry at 0, chorus, then flanger at the top
-ALWAYS_INLINE float potModulation(void) { return pots[2]; }
+ALWAYS_INLINE float potModulation(void) { return pots[1]; }
 
 /// @brief pot 4, "Tone". on PB1 (Arduino A3)
 ALWAYS_INLINE float potTone(void) { return pots[3]; }
@@ -39,29 +39,33 @@ ALWAYS_INLINE float hump(float x, float start, float peak, float endLevel)
 // effect parameters -------------------------------------------------------------
 // each config returns 0 to 1, from the pots or a constant
 
-/// @brief gain into the clipping: rises with drive up to 0.45
-ALWAYS_INLINE float configOverdriveDrive(void) { return 0.1f + 0.5f * rise(potDrive(), 0.0f, 0.45f); }
+/// @brief gain into the clipping: starts at 2.2x, rising with drive to 19x by 0.4
+ALWAYS_INLINE float configOverdriveDrive(void) { return 0.2f + 0.55f * rise(potDrive(), 0.0f, 0.4f); }
 
 /// @brief brightness after the clipping, 0 = dark, 1 = bright
 ALWAYS_INLINE float configOverdriveTone(void) { return potTone() + 0.25f * rise(potDrive(), 0.5f, 1.0f); }
 
-/// @brief overdrive output level: falls as the gain rises over drive 0 to 0.45, so it stays near clean
-ALWAYS_INLINE float configOverdriveLevel(void) { return 0.084f + 1.196f * expf(-1.4f * rise(potDrive(), 0.0f, 0.45f)); }
+/// @brief overdrive output level: falls as the gain rises over drive 0 to 0.4, so it stays near clean
+ALWAYS_INLINE float configOverdriveLevel(void) { return 0.084f + 1.196f * expf(-1.4f * rise(potDrive(), 0.0f, 0.4f)); }
 
 /// @brief dry to overdrive crossfade: fades in over the bottom of the drive knob
-ALWAYS_INLINE float configOverdriveMix(void) { return rise(potDrive(), 0.0f, 0.15f); }
+ALWAYS_INLINE float configOverdriveMix(void) { return rise(potDrive(), 0.0f, 0.1f); }
 
-/// @brief gain into the fuzz: scales up from drive 0.45 to 1
-ALWAYS_INLINE float configFuzzGain(void) { return rise(potDrive(), 0.45f, 1.0f); }
+/// @brief gain into the fuzz: scales up from drive 0.55 to 1
+ALWAYS_INLINE float configFuzzGain(void) { return rise(potDrive(), 0.55f, 1.0f); }
 
 /// @brief brightness of the fuzz, 0 = dark, 1 = bright
-ALWAYS_INLINE float configFuzzTone(void) { return potTone() + 0.35f * rise(potDrive(), 0.5f, 1.0f); }
+ALWAYS_INLINE float configFuzzTone(void) { return potTone(); }
 
-/// @brief fuzz output level: falls quickly as the fuzz gain rises from drive 0.45, settling as it saturates
-ALWAYS_INLINE float configFuzzLevel(void) { return 1.018f + 3.602f * expf(-7.10f * rise(potDrive(), 0.45f, 1.0f)); }
+/// @brief fuzz character, 0 = warm (rounder, darker, more even harmonics) to 1 = harsh (squarer,
+/// brighter, buzzier). moves the bias, the second stage's share and the three low passes together
+ALWAYS_INLINE float configFuzzCharacter(void) { return 0.5f; }
 
-/// @brief overdrive to fuzz crossfade: takes over from drive 0.45
-ALWAYS_INLINE float configFuzzMix(void) { return rise(potDrive(), 0.45f, 0.65f); }
+/// @brief fuzz output level: falls quickly as the fuzz gain rises from drive 0.55, settling as it saturates
+ALWAYS_INLINE float configFuzzLevel(void) { return 1.018f + 3.602f * expf(-7.10f * rise(potDrive(), 0.55f, 1.0f)); }
+
+/// @brief overdrive to fuzz crossfade: takes over from drive 0.55
+ALWAYS_INLINE float configFuzzMix(void) { return rise(potDrive(), 0.55f, 0.75f); }
 
 /// @brief sustainer into the fuzz, 0 = off: comes in at high fuzz
 ALWAYS_INLINE float configFuzzSustain(void) { return rise(potDrive(), 0.7f, 1.0f); }
@@ -69,25 +73,34 @@ ALWAYS_INLINE float configFuzzSustain(void) { return rise(potDrive(), 0.7f, 1.0f
 /// @brief tracking compressor into the fuzz, 0 = off: comes in with the drive, fully in before the fuzz is
 ALWAYS_INLINE float configTrackingCompressor(void) { return rise(potDrive(), 0.05f, 0.3f); }
 
+/// @brief heavier compression at the top of the fuzz, 0 = TRACKING_COMPRESSOR_RATIO etc, 1 = the _TOP values
+ALWAYS_INLINE float configTrackingCompressorTop(void) { return rise(potDrive(), 0.75f, 1.0f); }
+
 /// @brief drive follower after the clippers, 0 = off: comes in with the drive
 ALWAYS_INLINE float configDriveFollow(void) { return rise(potDrive(), 0.05f, 0.3f); }
 
-/// @brief drive follower attack, 0 = DRIVE_FOLLOW_ATTACK_MS, 1 = DRIVE_FOLLOW_ATTACK_FUZZ_MS: slows
-/// with the fuzz gain, so at high fuzz there's no pick attack
-ALWAYS_INLINE float configDriveFollowAttack(void) { return rise(potDrive(), 0.45f, 1.0f); }
+/// @brief drive follower attack, 0 = DRIVE_FOLLOW_ATTACK_DRIVE_MS, 1 = DRIVE_FOLLOW_ATTACK_FUZZ_MS: slows
+/// with the fuzz gain, so at high fuzz there's no pick attack. under that, the attack slows from
+/// DRIVE_FOLLOW_ATTACK_MS to DRIVE_FOLLOW_ATTACK_DRIVE_MS as the follower comes in (configDriveFollow),
+/// so it doesn't put back the pick spike the clipping took off
+ALWAYS_INLINE float configDriveFollowAttack(void) { return rise(potDrive(), 0.55f, 1.0f); }
 
 /// @brief drive stage output volume, holds medium playing at the clean level across the drive pot.
-/// 0 = -18 dB, 0.5 = unity, 1 = +18 dB (36.12 dB of travel). takes off what the drive adds: 6 dB by
-/// drive 0.2 (fast at first) and 0.6 dB more by 0.45; then puts back 3.9 dB as the fuzz comes in by
-/// 0.65 (its slow follower attack lowers its level), and takes 0.6 dB off again by 0.85
+/// 0 = -18 dB, 0.5 = unity, 1 = +18 dB (36.12 dB of travel). takes off what the drive adds: 6.9 dB as
+/// the overdrive comes in by 0.1, less 4.3 dB by 0.3 (as the follower and its slower attack come in),
+/// 0.6 dB more by 0.4; then 0.6 dB more as the fuzz takes over by 0.75, and 0.9 dB back by 1
 ALWAYS_INLINE float configDriveOutputGain(void)
 {
-    float early = rise(potDrive(), 0.0f, 0.2f);
-    float fuzzIn = rise(potDrive(), 0.45f, 0.65f);
-    float added = 6.0f * (1.5f * early - 0.5f * early * early)
-                + 0.6f * rise(potDrive(), 0.2f, 0.45f)
-                - 3.9f * fuzzIn * (2.0f - fuzzIn)
-                + 0.6f * rise(potDrive(), 0.65f, 0.85f);
+    float overdriveIn = rise(potDrive(), 0.0f, 0.1f);
+    float followIn    = rise(potDrive(), 0.1f, 0.3f);
+    float fuzzIn      = rise(potDrive(), 0.55f, 0.75f);
+    float fuzzTop     = rise(potDrive(), 0.75f, 1.0f);
+    float added = 6.9f * (1.5f * overdriveIn - 0.5f * overdriveIn * overdriveIn)
+                - 4.3f * followIn * followIn
+                + 0.6f * rise(potDrive(), 0.3f, 0.4f)
+                + 0.6f * fuzzIn * (2.0f - fuzzIn)
+                - 0.9f * fuzzTop * fuzzTop
+                + 1.55f * powf(rise(potDrive(), 0.55f, 1.0f), 0.75f);
     return 0.50f - added / 36.12f;
 }
 
@@ -198,6 +211,8 @@ void Init_Effects(void)
 }
 
 #if DSP_PASSTHROUGH
+void Effects_Fade_In(void) {}
+
 void dsp_block(const int32_t *in, int32_t *out)
 {
     for (int i = 0; i < FRAMES; i++) {
@@ -299,6 +314,8 @@ static struct {
     float    dcInputPrevious;   ///< DC blocker state
     float    dcOutputPrevious;  ///< DC blocker state
     bool     started;           ///< false until the first block has run
+    uint32_t startSamples;      ///< samples since start-up or Effects_Fade_In, for the fade in
+    float    startFade;         ///< output gain of the start-up fade, 0 to 1
 
     // overdrive filter states
     float    overdriveHighpass;
@@ -307,6 +324,7 @@ static struct {
     float    overdriveToneFirst;
     float    overdriveToneSecond;
     float    overdriveBass;
+    float    overdriveThumpLow; ///< high-pass state after the clipping
     upsampler_t   overdriveUp;
     downsampler_t overdriveDown;
     float    overdriveClipPrevious;   ///< ADAA state
@@ -318,6 +336,14 @@ static struct {
     float    fuzzToneSecond;
     float    fuzzLowFirst;
     float    fuzzLowSecond;
+    float    fuzzLowThird;
+    float    fuzzLowFourth;
+    float    fuzzPreLow;        ///< low pass before the clipping
+    float    fuzzCharacter;     ///< smoothed configFuzzCharacter
+    float    fuzzBias;          ///< first stage offset, set per block from the character
+    float    fuzzPreLowCoeff;   ///< per-block filter coefficients from the character
+    float    fuzzInterstageCoeff;
+    float    fuzzLowCoeff;
     upsampler_t   fuzzUp;
     downsampler_t fuzzDown;
     float    fuzzClipPrevious;  ///< first stage ADAA state
@@ -331,17 +357,20 @@ static struct {
 
     // tracking compressor
     float    trackingDryFast;   ///< input level detector
-    float    trackingBlockPeak; ///< loudest detector level in the block so far
     float    trackingReference; ///< recent peak input level, falling at TRACKING_COMPRESSOR_REFERENCE_FALL_DB
-    float    trackingThreshold; ///< set per block from the reference
+    float    trackingDepth;     ///< threshold as a fraction of the reference, set per block
+    float    trackingThreshold; ///< depth times the reference, raised at once by each new peak
     float    trackingMakeup;    ///< gain under the threshold
+    float    trackingSlope;     ///< 1 / ratio - 1, set per block
     float    trackingGain;      ///< smoothed compressor gain
 
     // drive follower
     float    followReference;   ///< compressed input level detector
     float    followWet;         ///< drive/fuzz level detector
     float    followGain;        ///< smoothed gain on the drive/fuzz
-    float    followAttackCoeff; ///< reference attack, set per block from the fuzz
+    float    followAttackCoeff; ///< gain rise, set per block from the fuzz
+    float    followReferenceLow; ///< high-pass state on the reference
+    float    followHoldLevel;   ///< under this the gain holds, set per block
 
     // fuzz sustainer
     float    sustainFast;       ///< level detector
@@ -642,7 +671,13 @@ static inline float overdrive_process(float input, float gain, float level, floa
     up[1] = soft_clip_adaa(&dsp.overdriveClipPrevious, up[1]);
     float clipped = downsample_2x(&dsp.overdriveDown, up[0], up[1]);
 
-    dsp.overdriveToneFirst  += toneCoeff * (clipped - dsp.overdriveToneFirst);
+    // a pick's push offsets the note into the clipping, so it clips unevenly for a few ms and the
+    // output's average shifts: a thump. a high pass after the clipping takes it off; the bass shelf
+    // below brings the body back
+    float centred = clipped - dsp.overdriveThumpLow;
+    dsp.overdriveThumpLow += ONEPOLE_COEFF(OVERDRIVE_THUMP_HZ) * centred;
+
+    dsp.overdriveToneFirst  += toneCoeff * (centred - dsp.overdriveToneFirst);
     dsp.overdriveToneSecond += toneCoeff * (dsp.overdriveToneFirst - dsp.overdriveToneSecond);
     dsp.overdriveBass += ONEPOLE_COEFF(OVERDRIVE_BASS_HZ) * (dsp.overdriveToneSecond - dsp.overdriveBass);
     return level * (dsp.overdriveToneSecond + (OVERDRIVE_BASS_BOOST - 1.0f) * dsp.overdriveBass);
@@ -658,12 +693,16 @@ static inline float tracking_compressor(float input, float amount)
     float magnitude = fabsf(input);
     dsp.trackingDryFast += ((magnitude > dsp.trackingDryFast) ? TIME_COEFF(TRACKING_COMPRESSOR_ATTACK_MS) : TIME_COEFF(TRACKING_COMPRESSOR_RELEASE_MS))
                          * (magnitude - dsp.trackingDryFast);
-    dsp.trackingBlockPeak = fmaxf(dsp.trackingBlockPeak, dsp.trackingDryFast);
+    // a new peak raises the reference and threshold on this sample, not at the next block: out of
+    // silence the old threshold sits at the noise, and the first block's gain would collapse (a pop)
+    if (dsp.trackingDryFast > dsp.trackingReference) {
+        dsp.trackingReference = dsp.trackingDryFast;
+        dsp.trackingThreshold = dsp.trackingDepth * dsp.trackingReference;
+    }
 
-    // the threshold is set per block; the gain follows the detector every sample. it drops at once,
-    // so a pick after something quiet isn't let through at the full makeup, and only rises smoothly
+    // the gain follows the detector every sample. it drops at once and only rises smoothly
     float over = fmaxf(dsp.trackingDryFast, 1e-9f) / dsp.trackingThreshold;
-    float gain = (over >= 1.0f) ? dsp.trackingMakeup * fast_exp2((1.0f / TRACKING_COMPRESSOR_RATIO - 1.0f) * fast_log2(over)) : dsp.trackingMakeup;
+    float gain = (over >= 1.0f) ? dsp.trackingMakeup * fast_exp2(dsp.trackingSlope * fast_log2(over)) : dsp.trackingMakeup;
     gain = clampf(gain, TRACKING_COMPRESSOR_GAIN_MIN, TRACKING_COMPRESSOR_GAIN_MAX);
     if (gain < dsp.trackingGain) dsp.trackingGain = gain;
     else dsp.trackingGain += TIME_COEFF(TRACKING_COMPRESSOR_SMOOTH_MS) * (gain - dsp.trackingGain);
@@ -674,12 +713,12 @@ static inline float tracking_compressor(float input, float amount)
 /// a low pass between the stages, then a second, symmetric clip
 static inline float fuzz_stages(float x, float secondGain)
 {
-    float first = soft_clip_adaa(&dsp.fuzzClipPrevious, x + FUZZ_BIAS);
+    float first = soft_clip_adaa(&dsp.fuzzClipPrevious, x + dsp.fuzzBias);
     // the high pass removes the bias offset so the second stage clips evenly, and the low pass
     // rounds the first stage's edges, so the second stage doesn't turn every note into a square wave
     float coupled = first - dsp.fuzzCoupling;
     dsp.fuzzCoupling += dsp.fuzzCouplingCoeff * coupled;
-    dsp.fuzzInterstage += ONEPOLE_COEFF_2X(FUZZ_INTERSTAGE_HZ) * (coupled - dsp.fuzzInterstage);
+    dsp.fuzzInterstage += dsp.fuzzInterstageCoeff * (coupled - dsp.fuzzInterstage);
     return soft_clip_adaa(&dsp.fuzzSecondPrevious, secondGain * dsp.fuzzInterstage);
 }
 
@@ -746,6 +785,9 @@ static inline float fuzz_sustain(float input)
 /// fuzz, the first biased so the two halves of the wave clip differently. then the tone low-passes
 static inline float fuzz_process(float input, float firstGain, float secondGain, float level, float toneCoeff)
 {
+    // the highs are trimmed first, so pick scrape and string noise aren't squared into sizzle
+    dsp.fuzzPreLow += dsp.fuzzPreLowCoeff * (input - dsp.fuzzPreLow);
+    input = dsp.fuzzPreLow;
     // trims more lows as the gain rises, so a hard pick's push doesn't thump through the clipping
     float highpassed = input - dsp.fuzzHighpass;
     dsp.fuzzHighpass += dsp.fuzzHighpassCoeff * highpassed;
@@ -766,28 +808,46 @@ static inline float fuzz_process(float input, float firstGain, float secondGain,
 
     dsp.fuzzToneFirst  += toneCoeff * (centred - dsp.fuzzToneFirst);
     dsp.fuzzToneSecond += toneCoeff * (dsp.fuzzToneFirst - dsp.fuzzToneSecond);
-    // fixed low pass that takes the fizz off the top
-    dsp.fuzzLowFirst  += ONEPOLE_COEFF(FUZZ_LOWPASS_HZ) * (dsp.fuzzToneSecond - dsp.fuzzLowFirst);
-    dsp.fuzzLowSecond += ONEPOLE_COEFF(FUZZ_LOWPASS_HZ) * (dsp.fuzzLowFirst - dsp.fuzzLowSecond);
-    return level * dsp.fuzzLowSecond;
+    // 4-pole low pass that takes the fizz off the top, like a speaker's roll-off
+    dsp.fuzzLowFirst  += dsp.fuzzLowCoeff * (dsp.fuzzToneSecond - dsp.fuzzLowFirst);
+    dsp.fuzzLowSecond += dsp.fuzzLowCoeff * (dsp.fuzzLowFirst - dsp.fuzzLowSecond);
+    dsp.fuzzLowThird  += dsp.fuzzLowCoeff * (dsp.fuzzLowSecond - dsp.fuzzLowThird);
+    dsp.fuzzLowFourth += dsp.fuzzLowCoeff * (dsp.fuzzLowThird - dsp.fuzzLowFourth);
+    return level * dsp.fuzzLowFourth;
 }
 
 /// @brief drive follower: rescales the drive/fuzz so its level follows the compressed input
 /// (times DRIVE_FOLLOW_LEVEL). the clippers give the tone, the compressor the loudness, so harder
 /// playing comes out louder even through a saturated fuzz, with the compressor's sustain kept.
-/// its attack slows with the fuzz, so at high fuzz notes come in without the pick's burst
+/// its gain rises slowly (slower with the fuzz), so notes come in without the pick's burst
 static inline float drive_follow(float reference, float wet, float amount)
 {
-    float referenceMagnitude = fabsf(reference);
+    // the reference is high passed like the overdrive's input, so the pick's push (which the clippers'
+    // filters take out of the wet) doesn't hold the gain up through a note's start
+    float referenceHigh = reference - dsp.followReferenceLow;
+    dsp.followReferenceLow += ONEPOLE_COEFF(DRIVE_FOLLOW_REFERENCE_HIGHPASS_HZ) * referenceHigh;
+    float referenceMagnitude = fabsf(referenceHigh);
     float wetMagnitude = fabsf(wet);
-    // the reference rises at the attack set per block (slower with more fuzz), the drive/fuzz detector
-    // at once: a pick's burst out of the fuzz is divided back down until the reference catches up
-    dsp.followReference += ((referenceMagnitude > dsp.followReference) ? dsp.followAttackCoeff : TIME_COEFF(DRIVE_FOLLOW_RELEASE_MS))
+    // both detectors at the same attack, so their ratio holds steady through a note's start
+    dsp.followReference += ((referenceMagnitude > dsp.followReference) ? TIME_COEFF(DRIVE_FOLLOW_ATTACK_MS) : TIME_COEFF(DRIVE_FOLLOW_RELEASE_MS))
                          * (referenceMagnitude - dsp.followReference);
     dsp.followWet += ((wetMagnitude > dsp.followWet) ? TIME_COEFF(DRIVE_FOLLOW_ATTACK_MS) : TIME_COEFF(DRIVE_FOLLOW_RELEASE_MS))
                    * (wetMagnitude - dsp.followWet);
-    float gain = clampf(DRIVE_FOLLOW_LEVEL * dsp.followReference / fmaxf(dsp.followWet, 1e-6f), DRIVE_FOLLOW_GAIN_MIN, DRIVE_FOLLOW_GAIN_MAX);
-    dsp.followGain += TIME_COEFF(DRIVE_FOLLOW_SMOOTH_MS) * (gain - dsp.followGain);
+    // in the noise between notes (judged on the dry input: the compressor lifts the noise) the gain
+    // holds where the last note left it. otherwise it drifts to
+    // the clippers' small-signal ratio, far too low for a clipped note, and the next note comes in
+    // ducked and swells up
+#if TRACKING_COMPRESSOR_ENABLE
+    float dryLevel = dsp.trackingDryFast;
+#else
+    float dryLevel = dsp.followReference;
+#endif
+    if (dryLevel > dsp.followHoldLevel) {
+        float gain = clampf(DRIVE_FOLLOW_LEVEL * dsp.followReference / fmaxf(dsp.followWet, 1e-6f), DRIVE_FOLLOW_GAIN_MIN, DRIVE_FOLLOW_GAIN_MAX);
+        // falls quickly, rises at the attack set per block: a pick's burst out of the clippers
+        // is not lifted back up
+        dsp.followGain += ((gain > dsp.followGain) ? dsp.followAttackCoeff : TIME_COEFF(DRIVE_FOLLOW_SMOOTH_MS)) * (gain - dsp.followGain);
+    }
     return wet + amount * (dsp.followGain - 1.0f) * wet;
 }
 
@@ -976,7 +1036,22 @@ void dsp_block(const int32_t *in, int32_t *out)
     // the first block jumps to the knob positions
     float smoothSlow = dsp.started ? SMOOTH_SLOW : 1.0f;
     float smoothFast = dsp.started ? SMOOTH_FAST : 1.0f;
+    // the input DC blocker starts on the first sample, so the ADC's offset isn't a step into the
+    // clippers
+    if (!dsp.started) {
+        dsp.dcInputPrevious = -s24_to_float(in[0]);
+        dsp.dcOutputPrevious = 0.0f;
+    }
     dsp.started = true;
+
+    // start-up mute then fade in, as a ramp across the block. squared, so it comes in gently
+    float fadeFrom = dsp.startFade;
+    float fadeTo = clampf(((float)(dsp.startSamples + FRAMES) * (1000.0f / SAMPLE_SPEED) - DSP_START_MUTE_MS) / DSP_START_FADE_MS, 0.0f, 1.0f);
+    fadeTo *= fadeTo;
+    dsp.startFade = fadeTo;
+    if (dsp.startSamples < 0x7FFFFFFFu) dsp.startSamples += FRAMES;
+    float fadeStep = (fadeTo - fadeFrom) * (1.0f / (float)FRAMES);
+    float fade = fadeFrom;
 
     // drive ------
     ramp_to(&dsp.overdriveGain,   OVERDRIVE_GAIN_MIN * powf(OVERDRIVE_GAIN_MAX / OVERDRIVE_GAIN_MIN, configOverdriveDrive()), smoothFast);
@@ -986,9 +1061,19 @@ void dsp_block(const int32_t *in, int32_t *out)
     float overdriveToneCoeff = ONEPOLE_COEFF(OVERDRIVE_TONE_MIN_HZ * powf(OVERDRIVE_TONE_RATIO, dsp.overdriveTone));
 
     // fuzz ------
-    // the fuzz gain is split between the stages: FUZZ_SECOND_SHARE of it, in dB, goes to the second
+    // character, warm to harsh: bias and the second stage's share move linearly, the low passes
+    // evenly in octaves
+    if (smoothFast == 1.0f) dsp.fuzzCharacter = configFuzzCharacter();
+    dsp.fuzzCharacter += smoothFast * (configFuzzCharacter() - dsp.fuzzCharacter);
+    float character   = dsp.fuzzCharacter;
+    float secondShare = FUZZ_SECOND_SHARE_WARM + (FUZZ_SECOND_SHARE_HARSH - FUZZ_SECOND_SHARE_WARM) * character;
+    dsp.fuzzBias            = FUZZ_BIAS_WARM + (FUZZ_BIAS_HARSH - FUZZ_BIAS_WARM) * character;
+    dsp.fuzzPreLowCoeff     = ONEPOLE_COEFF(FUZZ_PRE_LOWPASS_WARM_HZ * powf(FUZZ_PRE_LOWPASS_HARSH_HZ / FUZZ_PRE_LOWPASS_WARM_HZ, character));
+    dsp.fuzzInterstageCoeff = ONEPOLE_COEFF_2X(FUZZ_INTERSTAGE_WARM_HZ * powf(FUZZ_INTERSTAGE_HARSH_HZ / FUZZ_INTERSTAGE_WARM_HZ, character));
+    dsp.fuzzLowCoeff        = ONEPOLE_COEFF(FUZZ_LOWPASS_WARM_HZ * powf(FUZZ_LOWPASS_HARSH_HZ / FUZZ_LOWPASS_WARM_HZ, character));
+    // the fuzz gain is split between the stages: secondShare of it, in dB, goes to the second
     float fuzzTotalGain  = FUZZ_GAIN_MIN * powf(FUZZ_GAIN_MAX / FUZZ_GAIN_MIN, configFuzzGain());
-    float fuzzSecondGain = powf(fuzzTotalGain, FUZZ_SECOND_SHARE);
+    float fuzzSecondGain = powf(fuzzTotalGain, secondShare);
     ramp_to(&dsp.fuzzGain,       fuzzTotalGain / fuzzSecondGain, smoothFast);
     ramp_to(&dsp.fuzzSecondGain, fuzzSecondGain, smoothFast);
     ramp_to(&dsp.fuzzLevel, FUZZ_LEVEL_MAX * configFuzzLevel(), smoothFast);
@@ -1010,20 +1095,32 @@ void dsp_block(const int32_t *in, int32_t *out)
     // tracking compressor ------
     ramp_to(&dsp.trackingAmount, configTrackingCompressor(), smoothFast);
     ramp_to(&dsp.followAmount,   configDriveFollow(), smoothFast);
-    dsp.followAttackCoeff = TIME_COEFF(DRIVE_FOLLOW_ATTACK_MS + (DRIVE_FOLLOW_ATTACK_FUZZ_MS - DRIVE_FOLLOW_ATTACK_MS) * configDriveFollowAttack());
+    // the follower gain holds under DRIVE_FOLLOW_HOLD_RATIO of the recent peak, or DRIVE_FOLLOW_HOLD_LEVEL
+    dsp.followHoldLevel = fmaxf(DRIVE_FOLLOW_HOLD_LEVEL, DRIVE_FOLLOW_HOLD_RATIO * dsp.trackingReference);
+    if (smoothFast == 1.0f) dsp.followGain = 1.0f;
+    dsp.followAttackCoeff = TIME_COEFF(DRIVE_FOLLOW_ATTACK_MS + (DRIVE_FOLLOW_ATTACK_DRIVE_MS - DRIVE_FOLLOW_ATTACK_MS) * configDriveFollow()
+                                     + (DRIVE_FOLLOW_ATTACK_FUZZ_MS - DRIVE_FOLLOW_ATTACK_DRIVE_MS) * configDriveFollowAttack());
     ramp_to(&dsp.driveOutputGain, powf(DRIVE_OUTPUT_GAIN_MAX, 2.0f * configDriveOutputGain() - 1.0f), smoothFast);
     // the reference follows each peak and then falls at a steady TRACKING_COMPRESSOR_REFERENCE_FALL_DB,
     // with no hold to run out, so a note's sustain doesn't drop away part way through. the threshold
     // is a fixed fraction of it, so the gain reduction is the same at any playing level; makeup
     // brings the peak back to unity, so everything quieter is lifted
     {
-        dsp.trackingReference = fmaxf(dsp.trackingBlockPeak, dsp.trackingReference * powf(10.0f, -TRACKING_COMPRESSOR_REFERENCE_FALL_DB * (float)FRAMES / (20.0f * SAMPLE_SPEED)));
-        dsp.trackingBlockPeak = 0.0f;
+        // towards the top of the fuzz the compression gets heavier for more sustain: higher ratio,
+        // deeper threshold, slower falling reference
+        float top = configTrackingCompressorTop();
+        float ratio = TRACKING_COMPRESSOR_RATIO + (TRACKING_COMPRESSOR_RATIO_TOP - TRACKING_COMPRESSOR_RATIO) * top;
+        float depth = TRACKING_COMPRESSOR_THRESHOLD * powf(TRACKING_COMPRESSOR_THRESHOLD_TOP / TRACKING_COMPRESSOR_THRESHOLD, top);
+        float fallDb = TRACKING_COMPRESSOR_REFERENCE_FALL_DB + (TRACKING_COMPRESSOR_REFERENCE_FALL_TOP_DB - TRACKING_COMPRESSOR_REFERENCE_FALL_DB) * top;
+        dsp.trackingSlope = 1.0f / ratio - 1.0f;
+        // peaks raise it per sample in tracking_compressor; here it only falls
+        dsp.trackingReference = fmaxf(dsp.trackingReference * powf(10.0f, -fallDb * (float)FRAMES / (20.0f * SAMPLE_SPEED)), 1e-6f);
         // into the fuzz, the peak is set to FUZZ_INPUT_LEVEL whatever the guitar volume, so the
         // fuzz clips the same. the follower after the fuzz still follows the level before this
         ramp_to(&dsp.fuzzInputGain, clampf(FUZZ_INPUT_LEVEL / fmaxf(dsp.trackingReference, 1e-6f), FUZZ_INPUT_GAIN_MIN, FUZZ_INPUT_GAIN_MAX), smoothFast);
-        dsp.trackingThreshold = TRACKING_COMPRESSOR_THRESHOLD * fmaxf(dsp.trackingReference, 1e-6f);
-        dsp.trackingMakeup    = powf(TRACKING_COMPRESSOR_THRESHOLD, 1.0f / TRACKING_COMPRESSOR_RATIO - 1.0f);
+        dsp.trackingDepth     = depth;
+        dsp.trackingThreshold = depth * dsp.trackingReference;
+        dsp.trackingMakeup    = powf(depth, dsp.trackingSlope);
     }
 
     // delay ------
@@ -1241,8 +1338,15 @@ void dsp_block(const int32_t *in, int32_t *out)
         float finalRight = dry + masterMix * (right + reverbMix * reverbRight - dry);
         finalLeft  = output_tilt(finalLeft, &dsp.outputLowLeft, tiltLowGain, tiltHighGain);
         finalRight = output_tilt(finalRight, &dsp.outputLowRight, tiltLowGain, tiltHighGain);
-        out[i * SLOTS + 0] = float_to_s24(output_limit(finalLeft));
-        out[i * SLOTS + 1] = float_to_s24(output_limit(finalRight));
+        fade += fadeStep;
+        out[i * SLOTS + 0] = float_to_s24(fade * output_limit(finalLeft));
+        out[i * SLOTS + 1] = float_to_s24(fade * output_limit(finalRight));
     }
+}
+
+void Effects_Fade_In(void)
+{
+    dsp.startSamples = 0u;
+    dsp.startFade = 0.0f;
 }
 #endif // DSP_PASSTHROUGH

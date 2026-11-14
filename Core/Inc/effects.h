@@ -29,7 +29,7 @@
 #define RECENCY_MAXDARK 0.6f
 
 /// @brief high pass before the clipping
-#define OVERDRIVE_HIGHPASS_HZ 60.0f
+#define OVERDRIVE_HIGHPASS_HZ 120.0f
 /// @brief centre of the mid boost before the clipping
 #define OVERDRIVE_MID_HZ 800.0f
 #define OVERDRIVE_MID_Q 0.7f
@@ -39,6 +39,8 @@
 #define OVERDRIVE_GAIN_MIN 1.0f
 /// @brief gain into the clipping at drive = 1
 #define OVERDRIVE_GAIN_MAX 50.0f
+/// @brief high pass after the clipping, takes off the thump of a pick's push clipping unevenly
+#define OVERDRIVE_THUMP_HZ 100.0f
 /// @brief low-pass cutoff after the clipping at tone = 0
 #define OVERDRIVE_TONE_MIN_HZ 1000.0f
 /// @brief low-pass cutoff at tone = 1, as a multiple of the minimum
@@ -57,17 +59,25 @@
 /// @brief gain into the fuzz at gain = 0
 #define FUZZ_GAIN_MIN 4.0f
 /// @brief gain into the fuzz at gain = 1
-#define FUZZ_GAIN_MAX 160.0f
-/// @brief offset added before the first clip, so one half of the wave clips first
-#define FUZZ_BIAS 0.50f
-/// @brief share of the fuzz gain, in dB, given to the second stage. less = more of the biased first stage's character
-#define FUZZ_SECOND_SHARE 0.35f
+#define FUZZ_GAIN_MAX 200.0f
+/// @brief offset added before the first clip, so one half of the wave clips first: more = more even
+/// harmonics. warm and harsh ends of configFuzzCharacter, the middle is between them
+#define FUZZ_BIAS_WARM 0.75f
+#define FUZZ_BIAS_HARSH 0.25f
+/// @brief share of the fuzz gain, in dB, given to the second stage. more = squarer, buzzier
+#define FUZZ_SECOND_SHARE_WARM 0.20f
+#define FUZZ_SECOND_SHARE_HARSH 0.50f
+/// @brief low pass before the clipping, so pick scrape and string noise aren't squared into sizzle.
+/// the middle of the character is 3 kHz (each Hz pair is spread evenly in octaves)
+#define FUZZ_PRE_LOWPASS_WARM_HZ 2000.0f
+#define FUZZ_PRE_LOWPASS_HARSH_HZ 4500.0f
 /// @brief high pass between the stages, like a coupling capacitor, at fuzz gain = 0
 #define FUZZ_COUPLING_MIN_HZ 100.0f
 /// @brief high pass between the stages at fuzz gain = 1
 #define FUZZ_COUPLING_MAX_HZ 100.0f
-/// @brief low pass between the stages, rounds the first stage's edges
-#define FUZZ_INTERSTAGE_HZ 2500.0f
+/// @brief low pass between the stages, rounds the first stage's edges. middle 2.5 kHz
+#define FUZZ_INTERSTAGE_WARM_HZ 1500.0f
+#define FUZZ_INTERSTAGE_HARSH_HZ 4200.0f
 /// @brief high pass after the clipping that removes any offset left
 #define FUZZ_DC_HZ 20.0f
 /// @brief low shelf cut after the clipping, the clipping rebuilds lows the high passes take out
@@ -78,8 +88,9 @@
 #define FUZZ_TONE_MIN_HZ 3000.0f
 /// @brief tone low-pass cutoff at tone = 1, as a multiple of the minimum
 #define FUZZ_TONE_RATIO 3.0f
-/// @brief fixed 2-pole low pass after the tone, takes the fizz off
-#define FUZZ_LOWPASS_HZ 5500.0f
+/// @brief 4-pole low pass after the tone, like a speaker's roll-off: takes the fizz off. middle 4.5 kHz
+#define FUZZ_LOWPASS_WARM_HZ 3200.0f
+#define FUZZ_LOWPASS_HARSH_HZ 6300.0f
 /// @brief output gain at level = 1
 #define FUZZ_LEVEL_MAX 0.3f
 
@@ -92,6 +103,11 @@
 /// @brief the reference follows each input peak, then falls this fast, dB per second. lower = more
 /// sustain, but quieter playing after a loud passage is lifted for longer
 #define TRACKING_COMPRESSOR_REFERENCE_FALL_DB 3.0f
+/// @brief at the top of the fuzz (configTrackingCompressorTop) the ratio, threshold depth and reference
+/// fall move to these, for more sustain. 0.006 = 44 dB under the peak
+#define TRACKING_COMPRESSOR_RATIO_TOP 6.0f
+#define TRACKING_COMPRESSOR_THRESHOLD_TOP 0.006f
+#define TRACKING_COMPRESSOR_REFERENCE_FALL_TOP_DB 1.0f
 /// @brief fuzz input peak, whatever the guitar volume, so the fuzz clips the same
 #define FUZZ_INPUT_LEVEL 0.2f
 /// @brief limits of the fuzz input gain, +20 dB and -20 dB. the most sets how far the guitar can be turned
@@ -109,14 +125,26 @@
 #define TRACKING_COMPRESSOR_GAIN_MIN 0.03f
 
 /// @brief drive follower: drive/fuzz output peak against the compressed input peak. 1.74 = +4.8 dB
-#define DRIVE_FOLLOW_LEVEL 1.74f
-/// @brief drive follower level detectors. the reference attack slows to DRIVE_FOLLOW_ATTACK_FUZZ_MS
+#define DRIVE_FOLLOW_LEVEL 1.33f
+/// @brief drive follower level detectors (both). the gain's rise slows to DRIVE_FOLLOW_ATTACK_FUZZ_MS
 /// at full fuzz, taking the pick out of the attack
 #define DRIVE_FOLLOW_ATTACK_MS 1.0f
 #define DRIVE_FOLLOW_ATTACK_FUZZ_MS 25.0f
+/// @brief follower gain rise once the follower is fully in, below the fuzz. slower = softer
+/// pick attack through the overdrive
+#define DRIVE_FOLLOW_ATTACK_DRIVE_MS 6.0f
 #define DRIVE_FOLLOW_RELEASE_MS 50.0f
-/// @brief smoothing of the follower gain, keeps the detector ripple out of the tone
-#define DRIVE_FOLLOW_SMOOTH_MS 3.0f
+/// @brief how fast the follower gain falls. fast, so a hard pick after something quieter isn't
+/// let through at the quieter note's higher gain
+#define DRIVE_FOLLOW_SMOOTH_MS 1.0f
+/// @brief high pass on the follower's reference, matching the overdrive's input high pass so the
+/// ratio holds on low notes: takes the pick's push out of it
+#define DRIVE_FOLLOW_REFERENCE_HIGHPASS_HZ OVERDRIVE_HIGHPASS_HZ
+/// @brief the follower gain holds while the dry input is under this share of its recent peak
+/// (0.01 = 40 dB down) or under DRIVE_FOLLOW_HOLD_LEVEL (-60 dBFS), so it keeps the last note's
+/// gain through the noise. raise the level if the noise floor is higher than that
+#define DRIVE_FOLLOW_HOLD_RATIO 0.01f
+#define DRIVE_FOLLOW_HOLD_LEVEL 0.001f
 /// @brief follower gain limits, +24 dB and -30 dB
 #define DRIVE_FOLLOW_GAIN_MAX 16.0f
 #define DRIVE_FOLLOW_GAIN_MIN 0.03f
@@ -244,10 +272,19 @@
 /// @brief level into the reverb lines
 #define REVERB_INPUT_GAIN 0.30f
 
+/// @brief output held silent at start-up while the filters, compressor and follower settle on
+/// the real input, then faded in, so starting the pedal doesn't pop
+#define DSP_START_MUTE_MS 100.0f
+#define DSP_START_FADE_MS 200.0f
+
 /// @brief clears the delay line. call before audio starts
 void Init_Effects(void);
 
 /// @brief processes one block of FRAMES samples. mono in (left slot), stereo out
 void dsp_block(const int32_t *in, int32_t *out);
+
+/// @brief mutes the output and fades it back in (DSP_START_MUTE_MS, then DSP_START_FADE_MS), as at
+/// start-up. call after restarting audio
+void Effects_Fade_In(void);
 
 #endif

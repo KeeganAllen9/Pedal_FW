@@ -1,5 +1,6 @@
 #include "ioState.h"
 #include "main.h"
+#include "effects.h"
 
 extern ADC_HandleTypeDef hadc1;
 extern TIM_HandleTypeDef htim6;
@@ -102,6 +103,11 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
 #define TAP_HOLD_MS 1000u
 /// @brief tap intervals averaged for the delay time
 #define TAP_AVERAGE_COUNT 4u
+/// @brief tempo LED: Nucleo LD1 (green) on PB0, high = on
+#define TAP_LED_PORT GPIOB
+#define TAP_LED_PIN  GPIO_PIN_0
+/// @brief how long the tempo LED stays on each beat, ms
+#define TAP_LED_ON_MS 60u
 
 volatile float tapDelayMs = 0.0f;
 
@@ -139,6 +145,25 @@ static void tap_pressed(uint32_t now) {
     tapHaveLast = true;
 }
 
+/// @brief tempo LED: lit for the hold while the button is down, otherwise flashes once per repeat,
+/// in step with the last tap, at the time the delay actually uses. off with no tempo set
+static void tap_led(uint32_t now) {
+    bool on = false;
+    if (tapPressed && !tapHoldUsed) {
+        on = true;
+    } else if (tapDelayMs > 0.0f && tapHaveLast) {
+        float periodMs = tapDelayMs;
+        const float minMs = DELAY_MIN_SAMPLES * (1000.0f / SAMPLE_SPEED);
+        const float maxMs = DELAY_MAX_SAMPLES * (1000.0f / SAMPLE_SPEED);
+        if (stereoState == STEREO_PINGPONG && periodMs > 0.5f * maxMs) periodMs = 0.5f * maxMs;
+        if (periodMs < minMs) periodMs = minMs;
+        if (periodMs > maxMs) periodMs = maxMs;
+        uint32_t period = (uint32_t)(periodMs + 0.5f);
+        on = (now - tapLastAt) % period < TAP_LED_ON_MS;
+    }
+    HAL_GPIO_WritePin(TAP_LED_PORT, TAP_LED_PIN, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
 void Tap_Poll(void) {
     uint32_t now = HAL_GetTick();
     bool raw = HAL_GPIO_ReadPin(TAP_BUTTON_PORT, TAP_BUTTON_PIN) == TAP_BUTTON_PRESSED;
@@ -168,9 +193,20 @@ void Tap_Poll(void) {
         tapIntervalCount = 0u;
         tapIntervalNext = 0u;
     }
+
+    tap_led(now);
 }
 
 void Init_State(void) {
+    // tempo LED, off until a tempo is set. MX_GPIO_Init has already clocked GPIOB
+    HAL_GPIO_WritePin(TAP_LED_PORT, TAP_LED_PIN, GPIO_PIN_RESET);
+    GPIO_InitTypeDef ledConfig = {0};
+    ledConfig.Pin   = TAP_LED_PIN;
+    ledConfig.Mode  = GPIO_MODE_OUTPUT_PP;
+    ledConfig.Pull  = GPIO_NOPULL;
+    ledConfig.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(TAP_LED_PORT, &ledConfig);
+
     // tap tempo button. MX_GPIO_Init has already clocked GPIOC
     GPIO_InitTypeDef tapConfig = {0};
     tapConfig.Pin  = TAP_BUTTON_PIN;

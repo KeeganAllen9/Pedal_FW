@@ -1126,3 +1126,106 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   the same down to -30 dBFS peaks, -60 dBFS noise comes out at -55 dBFS at full
   fuzz (-63 before the normalization, -50 uncapped). Builds, not yet tested on
   hardware.
+
+### 2026-11-12: follower attack also slows as the follower comes in
+
+- With the compressor/follower part-way in (drive 0.1 to 0.3) the attack got short
+  and poppy: the clipping squashes the pick transient, but the follower's
+  reference (the compressed input) still has it, so the follower put the spike
+  back (attack peak vs body +1.5 dB at drive 0.05 rising to +4.4 at 0.3). The
+  follower's reference attack now also slows from `DRIVE_FOLLOW_ATTACK_MS` to
+  `DRIVE_FOLLOW_ATTACK_DRIVE_MS` (6 ms) as `configDriveFollow` comes in, then on to
+  `DRIVE_FOLLOW_ATTACK_FUZZ_MS` with the fuzz. Attack peak now +1.4 to +1.8 dB over
+  drive 0.1 to 0.3 (clean is +3.4). `configDriveOutputGain` refitted. Builds, not
+  yet tested on hardware.
+
+### 2026-11-12: overdrive thump, heavier compression at the top of the fuzz
+
+- Low drive attack was thumpy. Measured (hard picks with the pick's push, < 60 Hz
+  against the note rms): -14 dB over drive 0.1 to 0.45, against -26 to -32 dB for
+  the fuzz; the follower added only 1 to 2.5 dB. Raising the pre-clip high pass
+  alone barely helped: the push offsets the note into the clipping so it clips
+  unevenly and the output's average shifts. Added a post-clip high pass
+  (`OVERDRIVE_THUMP_HZ` 100, before the bass shelf) and `OVERDRIVE_HIGHPASS_HZ` 60
+  to 120: thump now -24 to -29 dB over drive 0.1 to 0.45 (-16 at 0.05, half dry).
+- More sustain at the top of the fuzz: the tracking compressor's ratio, threshold
+  depth and reference fall now move to `TRACKING_COMPRESSOR_RATIO_TOP` (6),
+  `_THRESHOLD_TOP` (0.006, 44 dB) and `_REFERENCE_FALL_TOP_DB` (1 dB/s) over drive
+  0.75 to 1 (`configTrackingCompressorTop`, slope now per block in
+  `trackingSlope`). Ringing note (7 dB/s) at full drive: about 2 dB/s, within 2 dB
+  for 2 s (was 4 dB/s, -7 dB at 2 s). `configDriveOutputGain` refitted. Builds, not
+  yet tested on hardware.
+
+### 2026-11-12: tap tempo LED; hard-after-soft thump not reproduced
+
+- Tempo LED on Nucleo LD1 (green, PB0), set up in `Init_State`, driven from
+  `Tap_Poll` (`tap_led`). Lit while the button is held until the hold clears the
+  delay; with a tempo set it flashes `TAP_LED_ON_MS` (60) once per repeat, phased
+  to the last tap, at the delay time the DSP actually uses (clamped to
+  `DELAY_MIN/MAX_SAMPLES`, halved cap in ping-pong). Off with no tempo. Builds, not
+  yet tested on hardware.
+- Report: big thump when a pick is hard relative to what came before. Not
+  reproduced in the PC sim (soft picks then one 23 dB harder, 82/110/660 Hz,
+  push up to 3x and 25 ms): no more thump than after equally hard playing. Tried
+  a rise time on the tracking compressor's reference (15 to 120 ms): only about
+  6 dB off the start, and the note swells in, so not kept. Next: A/B on hardware
+  with `DRIVE_FOLLOW_ENABLE` / `TRACKING_COMPRESSOR_ENABLE`.
+
+### 2026-11-12: fuzz fizz, fuzz character setting, the pop after silence
+
+- High fuzz sounded "fizzy, buzzy, like a bitcrusher". Not aliasing (full chain at full drive,
+  rich notes and a chord: 70 to 110 dB down) or noise; it was the fuzz's top end: 12 dB more
+  3-6 kHz and 20 dB more 6-12 kHz than the overdrive. The drive pot no longer opens the fuzz
+  tone at the top (`configFuzzTone` is the tone pot only), the fixed low pass after the tone is
+  now 4-pole, and a new low pass before the clipping keeps pick scrape and string noise from
+  being squared. At full drive: 3-6 kHz -23 to -30 dB, 6-12 kHz -36 to -52 dB of the output.
+- New `configFuzzCharacter` (0 warm to 1 harsh, 0.5 now, a constant). Moves together: first
+  stage bias (`FUZZ_BIAS_WARM/HARSH`, more = more even harmonics), second stage share of the
+  gain (`FUZZ_SECOND_SHARE_WARM/HARSH`), the pre-clip low pass, the interstage low pass and the
+  4-pole low pass (`FUZZ_PRE_LOWPASS_*`, `FUZZ_INTERSTAGE_*`, `FUZZ_LOWPASS_*`, in octaves).
+  Coefficients now per block. 0.5 = the old bias/share/interstage with the new filters.
+- Pop reproduced (drive 0.5, reverb 0.3, mod 0.2, tone 0.6, silence then a hard pluck on the
+  low E 12th): in sim, after an earlier note and silence, the first ~10 ms came out +11 to
+  +12 dB over the note's body (4x). Also the "hard pick after soft playing" thump. Causes:
+  - the drive follower gain drifted on the noise between notes (the clippers are linear there,
+    and the compressor lifts the noise), so the pluck went through at that gain. Now holds
+    while the dry input is under `DRIVE_FOLLOW_HOLD_RATIO` (-40 dB) of the recent peak or
+    `DRIVE_FOLLOW_HOLD_LEVEL` (-60 dBFS; raise it if the noise floor is above that).
+  - the follower reference carried the pick's push (the clippers' filters take it out of the
+    wet), holding the gain up: reference now high passed (`DRIVE_FOLLOW_REFERENCE_HIGHPASS_HZ`
+    250). Both detectors now share one attack; the slow attack moved to the gain's rise
+    (`followAttackCoeff`), the gain falls in `DRIVE_FOLLOW_SMOOTH_MS` (now 1 ms).
+  - the tracking compressor's reference only rose per block: out of silence the first block's
+    gain collapsed. Peaks now raise the reference and threshold on the sample
+    (`trackingDepth`; `trackingBlockPeak` removed).
+  Result: +0.1 dB (was +11.4) after a note and silence at drive 0.5, +1.2 (was +12.2) at
+  drive 0.2, +5.2 for about 3 ms (was +11.7 for 10+) right after a loud note.
+  `DRIVE_FOLLOW_LEVEL` 1.74 to 1.41 and a fuzz term in `configDriveOutputGain` keep the
+  levels within 0.2 dB of before. Builds, not yet tested on hardware.
+
+### 2026-11-13: WFI between blocks, start-up pop
+
+- Main loop sleeps in `__WFI()` (after `__DSB()`) once `audio_watchdog` and `Tap_Poll` have run.
+  The DSP runs in the SAI DMA interrupt, so nothing waits on the loop; SysTick (1 ms) still
+  wakes it for the tap timing. `DEBUG_IN_SLEEP` (main.c, 0) keeps the core clocks on in sleep
+  (`HAL_DBGMCU_EnableDBGSleepMode`) if the debugger or Live Watch drops out; it costs most of
+  the saving. Not yet tested on hardware.
+- Start-up pop, from the WM8904 datasheet rev 4.1 (table 88): the default start-up sequence
+  already powers everything in pop-free order (bias, VMID, PGAs, DACs, charge pump, line outputs
+  with the 256 ms DC servo correction, short removed last). `analog_bias_enable` then rewrote R5
+  to fast VMID for 50 ms and back with the line outputs live: a pop at the jack. Now it reads R4
+  and R5 first and only acts if bias/VMID are off, shorting and disabling the line outputs first
+  (table 42). `line_outputs_enable` skips if R94 is already 0xFF; otherwise it follows table 41
+  with the DC servo start-up correction (R67 bits 3:2, R68 bits 7:6, polling R77 bits 3:2, up
+  to `DCS_TIMEOUT_MS`). The bit defines are now checked against the datasheet.
+- The input PGA and ADC were switched on last, and the DSP started on their settling step
+  straight away. `codec_init` now waits `INPUT_SETTLE_MS` (200) after enabling the input. The
+  DSP primes its input DC blocker on the first sample, holds the output silent for
+  `DSP_START_MUTE_MS` (100) and fades in over `DSP_START_FADE_MS` (200). `Effects_Fade_In()`
+  restarts the fade; `audio_watchdog` calls it after an SAI restart.
+- Fix to the 11-12 drive follower change: the 250 Hz reference high pass also cut low notes'
+  fundamentals (110 Hz note 9 dB quiet at drive 0.3). Now `DRIVE_FOLLOW_REFERENCE_HIGHPASS_HZ` =
+  `OVERDRIVE_HIGHPASS_HZ` (120), so the reference and the overdrive lose the same lows.
+  `DRIVE_FOLLOW_LEVEL` 1.33. Notes 82 to 660 Hz within about 1 dB of before, level sweep within
+  0.2 dB. The pop fix holds: +0.2 dB (was +11.4) after a note and silence, +5.7 dB for about
+  3 ms right after a loud note.

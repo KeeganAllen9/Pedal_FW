@@ -63,10 +63,13 @@ extern SAI_HandleTypeDef hsai_BlockB1;   ///< RX, sync slave
 #define WM_R108_WSEQ0    0x6Cu  ///< bit8 WSEQ_ENA
 #define WM_R111_WSEQ3    0x6Fu  ///< bit8 WSEQ_START, bits5:0 start index
 #define WM_R112_WSEQ4    0x70u  ///< bit0 WSEQ_BUSY
-// VERIFY bit positions below against the WM8904 datasheet
+// checked against the WM8904 datasheet rev 4.1
 #define WM_R4_BIAS0      0x04u  ///< bit0 BIAS_ENA
 #define WM_R5_VMID0      0x05u  ///< bit6 VMID_BUF_ENA, bits2:1 VMID_RES (01 normal, 11 fast), bit0 VMID_ENA
 #define WM_R15_PWR3      0x0Fu  ///< bit1 LINEOUTL_PGA_ENA, bit0 LINEOUTR_PGA_ENA
+#define WM_R67_DCS0      0x43u  ///< DC servo enable: bit3 LINEOUTR, bit2 LINEOUTL, bit1 HPOUTR, bit0 HPOUTL
+#define WM_R68_DCS1      0x44u  ///< bits7:4 DCS_TRIG_STARTUP, same channel order (bit7 LINEOUTR)
+#define WM_R77_DCS_RB0   0x4Du  ///< bits3:0 DCS_STARTUP_COMPLETE, same channel order
 #define WM_R94_LINEOUT0  0x5Eu  ///< L: bit7 RMV_SHORT, bit6 ENA_OUTP, bit5 ENA_DLY, bit4 ENA. R: same in bits 3:0
 #define WM_R98_CP0       0x62u  ///< bit0 CP_ENA
 
@@ -99,6 +102,13 @@ __attribute__((section(".dma_buffer"), aligned(1024))) static audio_buffers_t au
 #define CODEC_WRITE_TRIES 3
 /// @brief extra wait after the start-up sequence reports idle
 #define WSEQ_SETTLE_MS 100u
+/// @brief 1 = debugger and Live Watch work while the core sleeps in WFI, at the cost of most of
+/// the power saving. set to 1 if the debugger drops out
+#define DEBUG_IN_SLEEP 0
+/// @brief longest wait for the DC servo's start-up correction. the default sequence allows 256.5 ms
+#define DCS_TIMEOUT_MS 400u
+/// @brief wait after enabling the input before the DSP starts on it
+#define INPUT_SETTLE_MS 200u
 /// @brief ignores I2C pulses under 15 kernel clocks (3.75 us), rejects SAI clock spikes
 #define I2C_DIGITAL_FILTER 15u
 /// @brief blocks per peak meter window, 1 s
@@ -205,6 +215,7 @@ static void audio_watchdog(void)
     HAL_SAI_DMAStop(&hsai_BlockA1);
     HAL_SAI_DMAStop(&hsai_BlockB1);
     memset(&audioBuffers, 0, sizeof audioBuffers);
+    Effects_Fade_In();     // the restart drops samples, so come back in gently
     audio_start();
 }
 /* USER CODE END 0 */
@@ -282,6 +293,12 @@ int main(void)
 
   HAL_TIM_Base_Start_IT(&htim7);    // 20 ms Tick
 
+#if DEBUG_IN_SLEEP
+  // keeps the core clocks running in sleep so the debugger and Live Watch stay connected. costs
+  // most of the WFI saving
+  HAL_DBGMCU_EnableDBGSleepMode();
+#endif
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -293,6 +310,10 @@ int main(void)
     /* USER CODE BEGIN 3 */
     audio_watchdog();
     Tap_Poll();
+    // sleep until the next interrupt: the audio DMA (each block), SysTick (1 ms, which Tap_Poll
+    // needs), the pot scan or TIM7. the DSP runs in the DMA interrupt, so nothing waits on this loop
+    __DSB();
+    __WFI();
   }
   /* USER CODE END 3 */
 }
@@ -853,10 +874,21 @@ static int hp_outputs_disable(void)
     return 0;
 }
 
-/// @brief enables bias and VMID, which the start-up sequence leaves off on this board.
-/// returns 0 on success
+/// @brief enables bias and VMID, only if the start-up sequence left them off. changing VMID with
+/// the line outputs live pops, so the outputs are shorted and disabled first; line_outputs_enable
+/// then brings them back in order. returns 0 on success
 static int analog_bias_enable(void)
 {
+    uint16_t bias = 0, vmid = 0;
+    if (codec_read(WM_R4_BIAS0, &bias) != HAL_OK) return -4;
+    if (codec_read(WM_R5_VMID0, &vmid) != HAL_OK) return -5;
+    if ((bias & 0x0001u) && (vmid & 0x0001u)) return 0;    // already up: don't touch VMID
+
+    // datasheet table 42: short, then disable
+    if (codec_update(WM_R94_LINEOUT0, 0x0088u, 0x0000u) != HAL_OK) return -6;
+    HAL_Delay(1);
+    if (codec_write(WM_R94_LINEOUT0, 0x0000u) != HAL_OK) return -7;
+
     if (codec_update(WM_R4_BIAS0, 0x0001u, 0x0001u) != HAL_OK) return -1;   // BIAS_ENA
     HAL_Delay(1);
     if (codec_update(WM_R5_VMID0, 0x0047u, 0x0047u) != HAL_OK) return -2;   // fast start
@@ -865,8 +897,9 @@ static int analog_bias_enable(void)
     return 0;
 }
 
-/// @brief enables the line outputs in datasheet order, removing the short last to avoid a pop.
-/// returns 0 on success
+/// @brief enables the line outputs in datasheet order (table 41), with the DC servo's start-up
+/// offset correction before the output stage comes on and the short removed last. skipped if the
+/// start-up sequence already left them fully on. returns 0 on success
 static int line_outputs_enable(void)
 {
     if (codec_update(WM_R22_CLK2, 0x0006u, 0x0006u) != HAL_OK) return -1;   // clocks
@@ -875,10 +908,23 @@ static int line_outputs_enable(void)
     if (codec_update(WM_R18_PWR6, 0x000Cu, 0x000Cu) != HAL_OK) return -3;   // DACs
     if (codec_update(WM_R15_PWR3, 0x0003u, 0x0003u) != HAL_OK) return -4;   // output PGAs
 
+    uint16_t lineout = 0;
+    if (codec_read(WM_R94_LINEOUT0, &lineout) != HAL_OK) return -9;
+    if (lineout == 0x00FFu) return 0;    // already on: re-running the steps would pop
+
     if (codec_update(WM_R94_LINEOUT0, 0x0011u, 0x0011u) != HAL_OK) return -5;   // ENA
     HAL_Delay(1);
     if (codec_update(WM_R94_LINEOUT0, 0x0022u, 0x0022u) != HAL_OK) return -6;   // ENA_DLY
     HAL_Delay(1);
+    // DC offset correction on both line outputs, so the output stage doesn't step on enabling
+    if (codec_update(WM_R67_DCS0, 0x000Cu, 0x000Cu) != HAL_OK) return -10;
+    if (codec_write(WM_R68_DCS1, 0x00C0u) != HAL_OK) return -11;
+    uint32_t servoStart = HAL_GetTick();
+    uint16_t servoDone = 0;
+    do {
+        HAL_Delay(10);
+        if (codec_read(WM_R77_DCS_RB0, &servoDone) != HAL_OK) servoDone = 0;
+    } while ((servoDone & 0x000Cu) != 0x000Cu && HAL_GetTick() - servoStart < DCS_TIMEOUT_MS);
     if (codec_update(WM_R94_LINEOUT0, 0x0044u, 0x0044u) != HAL_OK) return -7;   // ENA_OUTP
     HAL_Delay(1);
     if (codec_update(WM_R94_LINEOUT0, 0x0088u, 0x0088u) != HAL_OK) return -8;   // RMV_SHORT
@@ -917,6 +963,10 @@ static int codec_init(void)
     if (codec_update(WM_R44_LIN, 0x009Fu, 0x0005u) != HAL_OK) return -15;
 
     if (codec_set_line_volume_db(0) != 0) return -16;
+
+    // the input PGA and the ADC's high pass settle from the step of switching on, before the
+    // DSP (and its high gains) start on the input
+    HAL_Delay(INPUT_SETTLE_MS);
 
     return 0;
 }
