@@ -16,8 +16,6 @@
 /// @brief 1 = skip the effects, copy the left input to both outputs
 #define DSP_PASSTHROUGH 0
 
-/// @brief 1 = the fuzz sustainer (fuzz_sustain) feeds the fuzz. off: replaced by the tracking compressor
-#define FUZZ_SUSTAIN_ENABLE 0
 /// @brief 1 = the tracking compressor into the fuzz
 #define TRACKING_COMPRESSOR_ENABLE 1
 /// @brief 1 = the drive follower after the clippers: the drive/fuzz output level follows the compressed input
@@ -93,6 +91,21 @@
 #define FUZZ_LOWPASS_HARSH_HZ 6300.0f
 /// @brief output gain at level = 1
 #define FUZZ_LEVEL_MAX 0.3f
+/// @brief grit at the top of the drive pot (configFuzzGrit = 1): a dead zone at the second stage's
+/// input, of the interstage swing (about +/-1), like a starved transistor cutting off near zero: gaps
+/// and a ripping edge. more = rougher, sputters sooner as notes decay
+#define FUZZ_GRIT_GATE 0.2f
+/// @brief grit: offset into the second stage, of the interstage swing, so its halves clip differently
+#define FUZZ_GRIT_SECOND_BIAS 0.1f
+/// @brief grit: extra fuzz gain, 1.6 = 4 dB
+#define FUZZ_GRIT_GAIN 1.6f
+/// @brief grit: more of the fuzz gain, in dB, to the second stage, so it squares harder
+#define FUZZ_GRIT_SECOND_SHARE 0.08f
+/// @brief grit: upper-mid boost after the clipping, where the rasp is, under the fizz the low pass
+/// takes off. 1.4 = 3 dB over FUZZ_GRIT_PRESENCE_LOW_HZ to _HIGH_HZ
+#define FUZZ_GRIT_PRESENCE 1.4f
+#define FUZZ_GRIT_PRESENCE_LOW_HZ 1200.0f
+#define FUZZ_GRIT_PRESENCE_HIGH_HZ 3500.0f
 
 /// @brief tracking compressor (into the fuzz) threshold, as a fraction of the recent peak input.
 /// 0.02 = 34 dB under it. lower = more sustain: a decaying note is lifted by up to
@@ -104,10 +117,10 @@
 /// sustain, but quieter playing after a loud passage is lifted for longer
 #define TRACKING_COMPRESSOR_REFERENCE_FALL_DB 3.0f
 /// @brief at the top of the fuzz (configTrackingCompressorTop) the ratio, threshold depth and reference
-/// fall move to these, for more sustain. 0.006 = 44 dB under the peak
-#define TRACKING_COMPRESSOR_RATIO_TOP 6.0f
-#define TRACKING_COMPRESSOR_THRESHOLD_TOP 0.006f
-#define TRACKING_COMPRESSOR_REFERENCE_FALL_TOP_DB 1.0f
+/// fall move to these, for more sustain. 0.001 = 60 dB under the peak
+#define TRACKING_COMPRESSOR_RATIO_TOP 20.0f
+#define TRACKING_COMPRESSOR_THRESHOLD_TOP 0.001f
+#define TRACKING_COMPRESSOR_REFERENCE_FALL_TOP_DB 0.3f
 /// @brief fuzz input peak, whatever the guitar volume, so the fuzz clips the same
 #define FUZZ_INPUT_LEVEL 0.2f
 /// @brief limits of the fuzz input gain, +20 dB and -20 dB. the most sets how far the guitar can be turned
@@ -122,7 +135,16 @@
 #define TRACKING_COMPRESSOR_SMOOTH_MS 3.0f
 /// @brief gain limits on the fuzz input, +24 dB and -30 dB
 #define TRACKING_COMPRESSOR_GAIN_MAX 16.0f
+/// @brief most gain at the top of the fuzz (with the other _TOP values). more = longer sustain, more noise
+#define TRACKING_COMPRESSOR_GAIN_MAX_TOP 100.0f
 #define TRACKING_COMPRESSOR_GAIN_MIN 0.03f
+/// @brief dry input level under which the compressor's lift fades out, so the noise between notes
+/// isn't raised. -48 dBFS; set it about 6 dB over the idle input noise (inPeak / 8388607 in Live Watch
+/// with nothing played). higher = less noise, notes let go sooner
+#define TRACKING_COMPRESSOR_LIFT_FLOOR 0.0035f
+/// @brief dB of lift taken away per dB the input is under the floor: 2 = the 40 dB top lift is gone
+/// 20 dB under it
+#define TRACKING_COMPRESSOR_LIFT_FADE 2.0f
 
 /// @brief drive follower: drive/fuzz output peak against the compressed input peak. 1.74 = +4.8 dB
 #define DRIVE_FOLLOW_LEVEL 1.33f
@@ -152,37 +174,6 @@
 /// @brief drive stage output gain at config = 1, 18 dB. 0 gives the inverse
 #define DRIVE_OUTPUT_GAIN_MAX 8.0f
 
-/// @brief most gain the sustainer adds into the fuzz at sustain = 1, 30 dB
-#define FUZZ_SUSTAIN_GAIN_MAX 30.0f
-/// @brief the sustainer only boosts and listens below this, 2-pole, so hiss and whine aren't lifted
-#define FUZZ_SUSTAIN_BAND_HZ 1500.0f
-/// @brief how fast the held pick level falls, dB per second. lower = longer sustain
-#define FUZZ_SUSTAIN_DECAY_DB 1.0f
-/// @brief once at the most gain, the gain holds for this much more decay, then the note trails off
-#define FUZZ_SUSTAIN_HOLD_RATIO 6.0f
-/// @brief the note starts trailing off this far over the note floor (FUZZ_SUSTAIN_MARGIN over the noise)
-#define FUZZ_SUSTAIN_TRAIL_START 4.0f
-/// @brief while trailing off the gain falls this fast, dB per second. lower = longer trail, more noise
-#define FUZZ_SUSTAIN_TRAIL_DB 6.0f
-/// @brief lowest noise floor estimate, -90 dBFS
-#define FUZZ_SUSTAIN_FLOOR 0.00003f
-/// @brief highest noise floor estimate, -40 dBFS, so constant playing can't switch the sustain off
-#define FUZZ_SUSTAIN_NOISE_MAX 0.01f
-/// @brief noise floor estimate: fall time in gaps, and rise while playing in dB per second
-#define FUZZ_SUSTAIN_NOISE_FALL_MS 100.0f
-#define FUZZ_SUSTAIN_NOISE_RISE_DB 0.5f
-/// @brief a note is held only while this far over the noise floor, 3 = 9.5 dB. higher = lets go sooner, less noise
-#define FUZZ_SUSTAIN_MARGIN 3.0f
-/// @brief level detector attack and release
-#define FUZZ_SUSTAIN_ATTACK_MS 0.5f
-#define FUZZ_SUSTAIN_RELEASE_MS 40.0f
-/// @brief slow detector for spotting a new pick
-#define FUZZ_SUSTAIN_ONSET_MS 20.0f
-/// @brief a new pick: the fast level jumps this far above the slow one
-#define FUZZ_SUSTAIN_ONSET_RATIO 1.5f
-/// @brief smoothing of the sustain gain, keeps the detector ripple out of the note
-#define FUZZ_SUSTAIN_SMOOTH_MS 10.0f
-
 /// @brief chorus line samples per channel
 #define CHORUS_LENGTH 4096u
 /// @brief centre delay at config = 0, 5 ms
@@ -199,8 +190,9 @@
 #define CHORUS_CROSSFEED_MAX 0.9f
 /// @brief low-pass in the chorus feedback, so repeats get darker
 #define CHORUS_DAMPING_HZ 3500.0f
-/// @brief 2-pole low-pass on the chorus output
+/// @brief 2-pole low-pass on the chorus output, and at the top of the chorus range (warmer)
 #define CHORUS_WET_HZ 4500.0f
+#define CHORUS_WET_WARM_HZ 2800.0f
 /// @brief gentle high-pass on the chorus output
 #define CHORUS_WET_HIGHPASS_HZ 150.0f
 /// @brief fastest change of the chorus centre delay, samples per sample. 0.0005 = under 1 cent
@@ -232,8 +224,12 @@
 #define DELAY_TONE_MIN_HZ 800.0f
 /// @brief repeat low-pass cutoff at tone = 1, as a multiple of the minimum
 #define DELAY_TONE_RATIO 10.0f
-/// @brief delay time wobble at wow = 1, +/- 2 ms
+/// @brief delay time wobble at wow = 1, +/- 2 ms, and its rate: about 9 cents of tape wow at wow = 1
 #define DELAY_WOW_MAX (0.002f * SAMPLE_SPEED)
+#define DELAY_WOW_RATE_HZ 0.4f
+/// @brief delay feedback with the space loops fully driven: well past unity, so the repeats build
+/// into self-oscillation, held by the loop saturation
+#define DELAY_FEEDBACK_DRIVEN 0.99f
 
 /// @brief pan modes: change in position per repeat at pan speed = 1
 #define PAN_STEP_MAX 0.5f
@@ -265,6 +261,36 @@
 #define REVERB_FEEDBACK_MIN 0.6f
 /// @brief line feedback at decay = 1, must stay below 1
 #define REVERB_FEEDBACK_MAX 0.950f
+/// @brief line feedback with the space loops fully driven, past unity: the tail builds into a wall,
+/// held by the loop saturation
+#define REVERB_FEEDBACK_DRIVEN 0.99f
+/// @brief slow drift of each reverb line's length at modulation = 1, +/- samples, so the tail
+/// shimmers a little instead of ringing static. also sets the extra line memory
+#define REVERB_MODULATION_MAX_SAMPLES 8u
+/// @brief drift rate of the first line; the others run faster by REVERB_MODULATION_SPREAD each
+#define REVERB_MODULATION_RATE_HZ 0.3f
+#define REVERB_MODULATION_SPREAD 1.31f
+/// @brief saturation level in the delay and reverb feedback loops, from barely driven (LIGHT) to
+/// fully driven (DRIVEN). lower = harder distortion
+#define SPACE_CLIP_LEVEL_LIGHT 1.0f
+/// @brief grit on the delay and reverb (configSpaceGrit = 1). the sends are overdriven, unevenly, into
+/// SPACE_GRIT_SEND_LEVEL: SPACE_GRIT_SEND_DRIVE more gain, SPACE_GRIT_SEND_BIAS offset (in units of the
+/// level) so the halves clip differently. high passed after, so the offset doesn't build in the loops
+#define SPACE_GRIT_SEND_LEVEL 0.25f
+#define SPACE_GRIT_SEND_DRIVE 8.0f
+#define SPACE_GRIT_SEND_BIAS 0.6f
+#define SPACE_GRIT_SEND_HIGHPASS_HZ 40.0f
+/// @brief low passes around the send overdrive: before it, and 4-pole after it, so the grit stays
+/// out of the fizz band
+#define SPACE_GRIT_SEND_PRE_LOWPASS_HZ 3000.0f
+#define SPACE_GRIT_SEND_LOWPASS_HZ 4000.0f
+/// @brief grit: dead zone in the delay loop's saturation, of its level. the repeats break up and
+/// sputter as they fade. each pass loses about this much of the level, so keep it small
+#define SPACE_GRIT_GATE 0.04f
+/// @brief grit: upper-mid lift on the repeats and the reverb output, 2 = 6 dB over
+/// FUZZ_GRIT_PRESENCE_LOW_HZ to _HIGH_HZ
+#define SPACE_GRIT_PRESENCE 2.0f
+#define SPACE_CLIP_LEVEL_DRIVEN 0.03f
 /// @brief low-pass cutoff in the feedback at tone = 0
 #define REVERB_TONE_MIN_HZ 1650.0f
 /// @brief low-pass cutoff at tone = 1, as a multiple of the minimum
@@ -276,6 +302,11 @@
 /// the real input, then faded in, so starting the pedal doesn't pop
 #define DSP_START_MUTE_MS 100.0f
 #define DSP_START_FADE_MS 200.0f
+
+/// @brief puts a function in ITCM, zero wait states. main() copies the section from flash at boot
+#define DSP_FAST_CODE __attribute__((section(".itcm_text")))
+/// @brief puts a table read every sample in DTCM (.data, copied at startup) rather than flash
+#define DSP_FAST_DATA __attribute__((section(".data.dsp_tables")))
 
 /// @brief clears the delay line. call before audio starts
 void Init_Effects(void);

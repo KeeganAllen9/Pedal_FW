@@ -1229,3 +1229,118 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   `DRIVE_FOLLOW_LEVEL` 1.33. Notes 82 to 660 Hz within about 1 dB of before, level sweep within
   0.2 dB. The pop fix holds: +0.2 dB (was +11.4) after a note and silence, +5.7 dB for about
   3 ms right after a loud note.
+
+### 2026-11-13: tracking compressor gain cap moves with the top of the fuzz
+
+- The compressor's most gain was a fixed `TRACKING_COMPRESSOR_GAIN_MAX` (16x, 24 dB); at the top
+  of the fuzz the threshold and ratio already asked for more, so the cap set the sustain. New
+  `TRACKING_COMPRESSOR_GAIN_MAX_TOP`, moved to (in dB) over drive 0.75 to 1 with the other _TOP
+  values (`trackingGainMax`, per block). With the stronger top settings, a ringing note
+  (7 dB/s in) at full drive is down 6 dB at 6.6 s (was 2.8) and 12 dB at 10.6 s (was 5.1).
+  Cost: with nothing played, -80 dBFS input noise comes out at -28 dBFS (was -47), 11 dB under
+  the note. `configDriveOutputGain` gains a term for it. Builds, not yet tested on hardware.
+
+### 2026-11-14: chorus before delay, industrial space loops, smooth chorus, chorus wash
+
+- Chain is now drive -> fuzz -> chorus -> delay -> flanger -> reverb (code arranged to match).
+  `delay_process` takes the stereo pair: the line gets the middle, (L + R) / 2, and the repeats are
+  added to each side. Identical to before in mono or with the chorus off.
+- Industrial / shoegaze from the drive pot: `configSpaceFeedbackDrive` (top of the drive pot, 0.65
+  to 1, times the reverb pot over 0.15 to 0.6) pushes the delay feedback to `DELAY_FEEDBACK_DRIVEN`
+  (1.25) and the reverb's to `REVERB_FEEDBACK_DRIVEN` (1.06), past unity, with `loop_saturate` in
+  both loops holding them (level `SPACE_CLIP_LEVEL_LIGHT` to `_DRIVEN`, 0.08), and cuts the reverb
+  diffusion so the wall rings metallic. The saturation is skipped while not driven. In sim at
+  drive 1, reverb 0.6+: a sustained wall about 12 dB over the old tail (-30 dBFS), bounded, no NaN.
+  It drones on the noise between notes; clearing the tap tempo stops the delay part.
+- Otherwise near neutral: a slight tape wow on the repeats (own LFO, `DELAY_WOW_RATE_HZ`, up to about
+  4 cents over the top of the reverb pot) and a slow drift of each reverb line's length
+  (`REVERB_MODULATION_*`, up to +/-8 samples, extra line memory for it). Below drive 0.65 the delay
+  and reverb measure the same as before, the full reverb tail about 2 dB longer.
+- Chorus, smooth: centre delay 7 to 12 ms (was up to 49), the sweep slowing to 0.5 Hz at the top,
+  crossfeed light and fading out (was up to 0.72, which rang), mix up to an even blend (was 0.9),
+  wet low pass warming to `CHORUS_WET_WARM_HZ` (2.8 kHz) at the top. Top of the chorus range: level
+  near the dry (was 5 to 7 dB under) and no ringing after the note.
+- Chorus wash from the reverb pot (`chorusWash`, over 0.5 to 1): the chorus LFO slows to about a third
+  (0.5 to 0.17 Hz) and sweeps up to 1.8x deeper (1.5 to 2.8 ms).
+- Note: the working copy has `potReverb()` fixed at 0.90 and `potModulation()` on pots[1] (pot 3
+  wiring); the sim tests above used the original mapping. Builds, not yet tested on hardware.
+
+### 2026-11-14: fuzz sustainer removed
+
+- The old fuzz sustainer (`fuzz_sustain`, compiled out since the tracking compressor replaced it)
+  is gone: the `FUZZ_SUSTAIN_ENABLE` switch, the function, its state, `configFuzzSustain` and the
+  `FUZZ_SUSTAIN_*` constants. The tracking compressor is the only sustain. Sim output is identical
+  to before (level sweep and space tests). Builds.
+
+### 2026-11-14: compressor lift fades out at the noise floor
+
+- Noise was building into feedback at high drive. Sim of the working copy (one pluck, then -70 dBFS
+  noise, drive 1): the noise settled at -34 dBFS, 11 dB under the note, the same with the space
+  loops undriven or the follower hold off; -46 with the top lift capped at 16x, -61 with no
+  compressor. The cause was the compressor's 40 dB top lift raising everything quiet, noise
+  included; through an amp that can run into acoustic feedback.
+- The lift now fades out as the dry input sinks under `TRACKING_COMPRESSOR_LIFT_FLOOR` (-48 dBFS),
+  `TRACKING_COMPRESSOR_LIFT_FADE` (2) dB less lift per dB under it: a downward expander on the
+  lift, on the input level only. Noise after a note: -70 dBFS in now falls to about -62 out, -60 in
+  to -42 out (was -25). Sustain at full drive: a hard note -6 dB at 5.6 s (was 6.1 with the full
+  lift, 2.8 before it), a soft note (-30 dBFS) at 3.9 s (was 9.5). Levels across the drive pot
+  unchanged. Builds, not yet tested on hardware.
+
+### 2026-11-14: fuzz grit at the top of the drive pot
+
+- New `configFuzzGrit` (drive 0.75 to 0.9). At the second fuzz stage: a dead zone at its input
+  (`FUZZ_GRIT_GATE` 0.4 of the interstage swing, a starved transistor cutting off near zero), an
+  offset so its halves clip unevenly (`FUZZ_GRIT_SECOND_BIAS` 0.2), more of the gain to it
+  (`FUZZ_GRIT_SECOND_SHARE` +0.15); +8 dB fuzz gain (`FUZZ_GRIT_GAIN` 2.5); and an upper-mid lift
+  after the clipping (`FUZZ_GRIT_PRESENCE` 2 = 6 dB over 1.2 to 3.5 kHz), under the fizz the low
+  pass takes off. The fizz bands (3-6 and 6-12 kHz) are no higher.
+- Sim at drive 1: 2nd harmonic -22 to -5 dB, less flat clipping, 1.2-3.5 kHz up 2 to 3 dB,
+  aliasing on a rich note -74 dB (was -82). The gate also works as a noise gate: noise after a note
+  (-70 dBFS in) falls under -110 dBFS (was -68), and decaying notes break up and cut off.
+  `configDriveOutputGain` gains a grit term: levels within 0.7 dB of before. About 0.5 us more per
+  block. Builds, not yet tested on hardware.
+
+### 2026-11-14: grit on the delay and reverb, fuzz grit halved
+
+- New `configSpaceGrit` (drive 0.65 to 0.95 times the reverb pot over 0.35 to 0.75):
+  - the sends into the delay and reverb go through `space_dirt`: low passed (3 kHz), overdriven
+    unevenly into `SPACE_GRIT_SEND_LEVEL` (8x gain, offset 0.6) with the ADAA soft clip, 4-pole low
+    passed (4 kHz) and high passed (40 Hz) so the offset doesn't build up in the 0.99 loops;
+    crossfaded in with the grit.
+  - the delay loop's saturation gets a dead zone (`SPACE_GRIT_GATE` 0.04 of the clip level), so
+    the repeats sputter as they fade. Not on the reverb loops: their ~50 ms lines go round so
+    often that any gate cut the wall off within a second.
+  - `space_rasp`: 6 dB lift over 1.2 to 3.5 kHz on the repeats heard and the reverb output.
+- Sim (original pot mapping), drive 1: reverb 0.8 rasp band up 1 to 3 dB, 6-12 kHz up 4 to 7 dB;
+  the wall comes in about 5 dB stronger and breaks up over about 9 s; reverb 0.5 repeats sputter
+  out over about 5 s. A first version without the band limiting put 6-12 kHz up 21 dB (fizz).
+- Fuzz grit halved: gate 0.2, offset 0.1, gain 1.6 (4 dB), second share +0.08, presence 1.4.
+  `configDriveOutputGain` grit term re-trimmed: levels within 0.6 dB of before.
+- PC sim block time at those settings about 10 us (was about 8). The PC sim needs flush-to-zero
+  to match the pedal: without it the decaying tails go denormal and run twice as slow.
+  Builds, not yet tested on hardware; check `dspLoad`.
+
+### 2026-11-14: DSP code in ITCM, per-sample tables in DTCM
+
+- `dspLoad` about 82% (worst block per second) at high drive with the space grit on. `dsp_block` was
+  16 KB, the whole 16 KB I-cache by itself, shared with the ISRs and HAL, so the sample loop kept
+  refilling from flash (wait states at 299 MHz); `soft_clip_adaa` (about 8 calls per sample) wasn't
+  inlined and also ran from flash; the half-band and reverb tables were read from flash every
+  sample, with no D-cache.
+- New linker section `.itcm_text` (ITCMRAM, loaded from flash; `_sitcm_text`, `_eitcm_text`,
+  `_siitcm_text`), copied by `main()` in USER CODE 1 before anything runs from it. `DSP_FAST_CODE`
+  (effects.h) puts `dsp_block` and `soft_clip_adaa` there (16.7 KB of the 64 KB); the linker adds
+  long-call veneers for the libm calls. `DSP_FAST_DATA` puts `HALFBAND` and the reverb tables in
+  .data (DTCM): plain non-const was not enough, GCC moved the unwritten tables back to .rodata.
+- The loop saturation multiplies by a per-block reciprocal (`spaceClipInverse`) instead of dividing.
+- PC sim output identical. If CubeMX regenerates the linker script, check `.itcm_text` survives
+  (as `.dma_buffer` and `.delay_ram` have). Builds; `dspLoad` not yet re-measured.
+
+### 2026-11-14: data cache on
+
+- `SCB_EnableDCache()` in main, after `mpu_dma_noncacheable()` and before `audio_start()`. DMA users
+  checked: the SAI buffers are in MPU region 7 (non-cacheable); `adcRaw` is cacheable, one aligned
+  32-byte line, never written by the CPU, and `HAL_ADC_ConvCpltCallback` already invalidates it
+  before reading when the cache is on. I2C is blocking. The cache now covers the delay line and
+  ages (AXI SRAM) and constants in flash; DTCM and ITCM are never cached. Builds; `dspLoad` not
+  yet re-measured. If anything reads stale or the pots stop responding, this is the first suspect.

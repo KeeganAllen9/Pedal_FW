@@ -12,7 +12,7 @@
 ALWAYS_INLINE float potDrive(void) { return pots[0]; }
 
 /// @brief pot 2, "Reverb": dry at 0, rising to a big echoey reverb. also brings in the tap delay
-ALWAYS_INLINE float potReverb(void) { return 0.55f; }
+ALWAYS_INLINE float potReverb(void) { return 0.90f; }
 
 /// @brief pot 3, "Modulation": dry at 0, chorus, then flanger at the top
 ALWAYS_INLINE float potModulation(void) { return pots[1]; }
@@ -61,14 +61,15 @@ ALWAYS_INLINE float configFuzzTone(void) { return potTone(); }
 /// brighter, buzzier). moves the bias, the second stage's share and the three low passes together
 ALWAYS_INLINE float configFuzzCharacter(void) { return 0.5f; }
 
+/// @brief grit at the top of the fuzz, 0 to 1: the second stage gates and clips unevenly, with more
+/// gain. in over drive 0.75 to 0.9
+ALWAYS_INLINE float configFuzzGrit(void) { return rise(potDrive(), 0.75f, 0.9f); }
+
 /// @brief fuzz output level: falls quickly as the fuzz gain rises from drive 0.55, settling as it saturates
 ALWAYS_INLINE float configFuzzLevel(void) { return 1.018f + 3.602f * expf(-7.10f * rise(potDrive(), 0.55f, 1.0f)); }
 
 /// @brief overdrive to fuzz crossfade: takes over from drive 0.55
 ALWAYS_INLINE float configFuzzMix(void) { return rise(potDrive(), 0.55f, 0.75f); }
-
-/// @brief sustainer into the fuzz, 0 = off: comes in at high fuzz
-ALWAYS_INLINE float configFuzzSustain(void) { return rise(potDrive(), 0.7f, 1.0f); }
 
 /// @brief tracking compressor into the fuzz, 0 = off: comes in with the drive, fully in before the fuzz is
 ALWAYS_INLINE float configTrackingCompressor(void) { return rise(potDrive(), 0.05f, 0.3f); }
@@ -100,9 +101,15 @@ ALWAYS_INLINE float configDriveOutputGain(void)
                 + 0.6f * rise(potDrive(), 0.3f, 0.4f)
                 + 0.6f * fuzzIn * (2.0f - fuzzIn)
                 - 0.9f * fuzzTop * fuzzTop
+                + 0.42f * sqrtf(fuzzTop)
+                - 0.3f * configFuzzGrit()
                 + 1.55f * powf(rise(potDrive(), 0.55f, 1.0f), 0.75f);
     return 0.50f - added / 36.12f;
 }
+
+/// @brief how far the delay and reverb feedback loops are pushed into self-oscillation and distortion,
+/// 0 to 1: the top of the drive pot, as far as the reverb pot brings the space in. industrial
+ALWAYS_INLINE float configSpaceFeedbackDrive(void) { return rise(potDrive(), 0.65f, 1.0f) * rise(potReverb(), 0.15f, 0.6f); }
 
 /// @brief level sent into the delay line
 ALWAYS_INLINE float configDelayStrength(void) { return 0.50f; }
@@ -110,8 +117,17 @@ ALWAYS_INLINE float configDelayStrength(void) { return 0.50f; }
 /// @brief time between repeats in ms, from the tap tempo button. 0 = no delay set
 ALWAYS_INLINE float configDelayTapMs(void) { return tapDelayMs; }
 
-/// @brief how much of each repeat feeds back: a few repeats, more towards the top of the reverb pot
-ALWAYS_INLINE float configDelaySustain(void) { return 0.30f + 0.30f * rise(potReverb(), 0.5f, 1.0f); }
+/// @brief how much of each repeat feeds back, of DELAY_MAX_FEEDBACK: a few repeats, more towards the top
+/// of the reverb pot, and past unity (DELAY_FEEDBACK_DRIVEN) as the space loops are driven
+ALWAYS_INLINE float configDelaySustain(void)
+{
+    float sustain = 0.30f + 0.30f * rise(potReverb(), 0.5f, 1.0f);
+    return sustain + (DELAY_FEEDBACK_DRIVEN / DELAY_MAX_FEEDBACK - sustain) * configSpaceFeedbackDrive();
+}
+
+/// @brief grit on the delay and reverb, 0 to 1: high drive with the reverb pot mid to high. dirty sends,
+/// gated loops and rasp on the repeats and tail
+ALWAYS_INLINE float configSpaceGrit(void) { return rise(potDrive(), 0.65f, 0.95f) * rise(potReverb(), 0.35f, 0.75f); }
 
 /// @brief brightness of the repeats, 0 = dark, 1 = bright
 ALWAYS_INLINE float configDelayTone(void) { return 0.50f; }
@@ -119,34 +135,46 @@ ALWAYS_INLINE float configDelayTone(void) { return 0.50f; }
 /// @brief level of the repeats in the output when a tap tempo is set: comes in with the reverb pot
 ALWAYS_INLINE float configDelayMix(void) { return 0.45f * rise(potReverb(), 0.0f, 0.5f); }
 
-/// @brief tape-style wobble of the delay time, from the chorus LFO. off
-ALWAYS_INLINE float configDelayWow(void) { return 0.0f; }
+/// @brief tape-style wobble of the delay time: a slight drift over the top of the reverb pot, about 4 cents
+ALWAYS_INLINE float configDelayWow(void) { return 0.4f * rise(potReverb(), 0.6f, 1.0f); }
 
 /// @brief where the modulation pot sits in the chorus range, 0.5 = chorus off, 1 = deepest chorus.
 /// the chorus configs below were tuned on a pot that ran the chorus over 0.5 to 1
 ALWAYS_INLINE float chorusPosition(void) { return 0.5f + 0.5f * rise(potModulation(), 0.0f, 0.6f); }
 
-/// @brief chorus LFO depth: subtle at first, deepening over the top half of the chorus range
-ALWAYS_INLINE float configChorusModulationScale(void) { return 0.1f * rise(chorusPosition(), 0.5f, 0.7f) + 0.05f * rise(chorusPosition(), 0.7f, 1.0f); }
+/// @brief how washy the chorus gets from the reverb pot, 0 to 1: over its upper half the chorus
+/// sweeps slower and deeper
+ALWAYS_INLINE float chorusWash(void) { return rise(potReverb(), 0.5f, 1.0f); }
 
-/// @brief chorus LFO rate: about 1.2 Hz, slowing to about 0.8 Hz towards the top. with the depth this
-/// keeps the pitch swing near 9 cents throughout
-ALWAYS_INLINE float configChorusModulationSpeed(void) { return 0.567f - 0.1f * rise(chorusPosition(), 0.7f, 1.0f); }
+/// @brief chorus LFO depth: subtle at first, deepening over the top half of the chorus range, and up
+/// to 1.8x deeper with the wash, so the slower sweep still swells
+ALWAYS_INLINE float configChorusModulationScale(void)
+{
+    return (0.1f * rise(chorusPosition(), 0.5f, 0.7f) + 0.12f * rise(chorusPosition(), 0.7f, 1.0f)) * (1.0f + 0.8f * chorusWash());
+}
 
-/// @brief crossfeed between the chorus lines: builds over the top half to smear the picking. capped at 0.72:
-/// higher, sustained notes ring on the feedback resonances and some jump out
-ALWAYS_INLINE float configChorusFeedbackStrength(void) { return 0.2f + 0.6f * rise(chorusPosition(), 0.7f, 1.0f); }
+/// @brief chorus LFO rate: about 1.2 Hz, slowing to about 0.5 Hz towards the top for a slow, smooth
+/// sweep (pitch swing near 9 cents), and to about a third of that with the wash
+ALWAYS_INLINE float configChorusModulationSpeed(void) { return 0.567f - 0.2f * rise(chorusPosition(), 0.7f, 1.0f) - 0.24f * chorusWash(); }
 
-/// @brief centre delay of the chorus lines, also the time between feedback passes: lengthens over the top half
-ALWAYS_INLINE float configChorusDelay(void) { return 0.1f + 0.7f * rise(chorusPosition(), 0.7f, 1.0f); }
+/// @brief crossfeed between the chorus lines: light, and fading out towards the top, so nothing rings
+/// on the feedback resonances: smooth rather than swirly
+ALWAYS_INLINE float configChorusFeedbackStrength(void) { return 0.15f - 0.1f * rise(chorusPosition(), 0.7f, 1.0f); }
+
+/// @brief centre delay of the chorus lines: 7 ms, to 12 ms at the top. short, like a classic chorus
+ALWAYS_INLINE float configChorusDelay(void) { return 0.036f + 0.09f * rise(chorusPosition(), 0.6f, 1.0f); }
+
+/// @brief chorus wet tone, 0 = CHORUS_WET_HZ, 1 = CHORUS_WET_WARM_HZ: warmer towards the top
+ALWAYS_INLINE float configChorusWarmth(void) { return rise(chorusPosition(), 0.7f, 1.0f); }
 
 /// @brief chorus to flanger crossfade: the flanger takes over from modulation 0.6, like fuzz on the drive
 ALWAYS_INLINE float configFlangerTakeover(void) { return rise(potModulation(), 0.6f, 0.75f); }
 
-/// @brief dry to chorus crossfade: subtle at first, nearly all wet at the top, fading out as the flanger takes over
+/// @brief dry to chorus crossfade: subtle at first, an even blend at the top (the lushest chorus),
+/// fading out as the flanger takes over
 ALWAYS_INLINE float configChorusMix(void)
 {
-    return (0.3f * rise(chorusPosition(), 0.5f, 0.6f) + 0.60f * rise(chorusPosition(), 0.7f, 1.0f)) * (1.0f - configFlangerTakeover());
+    return (0.3f * rise(chorusPosition(), 0.5f, 0.6f) + 0.20f * rise(chorusPosition(), 0.7f, 1.0f)) * (1.0f - configFlangerTakeover());
 }
 
 /// @brief flanger sweep depth, 0 to 1: deepens from modulation 0.75
@@ -172,6 +200,9 @@ ALWAYS_INLINE float reverbAmount(void)
 /// @brief how long the reverb rings
 ALWAYS_INLINE float configReverbDecay(void) { return reverbAmount(); }
 
+/// @brief drift of the reverb line lengths, 0 to 1: comes in over the upper half of the reverb pot
+ALWAYS_INLINE float configReverbModulation(void) { return rise(potReverb(), 0.4f, 1.0f); }
+
 /// @brief brightness of the reverb tail, 0 = dark, 1 = bright: follows the tone pot over 0.6 to 1
 ALWAYS_INLINE float configReverbTone(void) { return 0.60f + 0.40f * potTone(); }
 
@@ -184,7 +215,11 @@ ALWAYS_INLINE float configReverbSize(void) { return rise(potReverb(), 0.85f, 1.0
 
 /// @brief diffusion of the reverb input, 1 = full: thins over the top of the reverb pot so the
 /// bigger room's reflections come through as distinct echoes
-ALWAYS_INLINE float configReverbDiffusion(void) { return 1.0f - 0.6f * rise(potReverb(), 0.85f, 1.0f); }
+ALWAYS_INLINE float configReverbDiffusion(void)
+{
+    // driven, the diffusion drops further, so the wall rings on the lines' own metallic resonances
+    return (1.0f - 0.6f * rise(potReverb(), 0.85f, 1.0f)) * (1.0f - 0.8f * configSpaceFeedbackDrive());
+}
 
 /// @brief pan modes: how far each repeat steps towards the side
 ALWAYS_INLINE float configPanSpeed(void) { return 0.50f; }
@@ -213,7 +248,7 @@ void Init_Effects(void)
 #if DSP_PASSTHROUGH
 void Effects_Fade_In(void) {}
 
-void dsp_block(const int32_t *in, int32_t *out)
+DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
 {
     for (int i = 0; i < FRAMES; i++) {
         out[i * SLOTS + 0] = in[i * SLOTS];
@@ -242,10 +277,22 @@ typedef struct {
     float step;      ///< change per sample
 } ramp_t;
 
+/// @brief filter and ADAA states of one send overdrive (space_dirt)
+typedef struct {
+    float preLow;        ///< low pass before the clip
+    float clipPrevious;  ///< ADAA state
+    float postFirst;     ///< 4-pole low pass after it
+    float postSecond;
+    float postThird;
+    float postFourth;
+    float highpass;      ///< offset removal
+} space_dirt_t;
+
 /// @brief half-band filter taps per side for 2x oversampling, at odd offsets 1, 3 .. 15 from
 /// a centre tap of 0.5. Kaiser windowed: flat to 18 kHz, 58 dB down above 30 kHz
 #define HALFBAND_TAPS 8
-static const float HALFBAND[HALFBAND_TAPS] = {
+// read every sample, so it sits in DTCM rather than flash
+DSP_FAST_DATA static const float HALFBAND[HALFBAND_TAPS] = {
     0.315323958f, -0.096955280f, 0.049322913f, -0.027237599f,
     0.014716544f, -0.007315020f, 0.003111206f, -0.000966722f,
 };
@@ -281,13 +328,14 @@ static float flangerLineRight[FLANGER_LENGTH];
 #define REVERB_LENGTH_1 1871u
 #define REVERB_LENGTH_2 2251u
 #define REVERB_LENGTH_3 REVERB_LINE_MAX
-static const float REVERB_LINE_LENGTHS[REVERB_LINE_COUNT] = { REVERB_LENGTH_0, REVERB_LENGTH_1, REVERB_LENGTH_2, REVERB_LENGTH_3 };
+// the reverb tables are read every sample, so they sit in DTCM rather than flash
+DSP_FAST_DATA static const float REVERB_LINE_LENGTHS[REVERB_LINE_COUNT] = { REVERB_LENGTH_0, REVERB_LENGTH_1, REVERB_LENGTH_2, REVERB_LENGTH_3 };
 /// @brief samples kept for a line, enough for it at the largest size plus the interpolation
-#define REVERB_ROOM(length) ((length) * REVERB_SIZE_MAX_PERCENT / 100u + 2u)
-static const uint32_t REVERB_LINE_ROOMS[REVERB_LINE_COUNT] = {
+#define REVERB_ROOM(length) ((length) * REVERB_SIZE_MAX_PERCENT / 100u + 2u + REVERB_MODULATION_MAX_SAMPLES + 1u)
+DSP_FAST_DATA static const uint32_t REVERB_LINE_ROOMS[REVERB_LINE_COUNT] = {
     REVERB_ROOM(REVERB_LENGTH_0), REVERB_ROOM(REVERB_LENGTH_1), REVERB_ROOM(REVERB_LENGTH_2), REVERB_ROOM(REVERB_LENGTH_3) };
 /// @brief where each line starts in reverbLines
-static const uint32_t REVERB_LINE_STARTS[REVERB_LINE_COUNT] = {
+DSP_FAST_DATA static const uint32_t REVERB_LINE_STARTS[REVERB_LINE_COUNT] = {
     0u,
     REVERB_ROOM(REVERB_LENGTH_0),
     REVERB_ROOM(REVERB_LENGTH_0) + REVERB_ROOM(REVERB_LENGTH_1),
@@ -296,7 +344,7 @@ static const uint32_t REVERB_LINE_STARTS[REVERB_LINE_COUNT] = {
 static float reverbLines[REVERB_ROOM(REVERB_LENGTH_0) + REVERB_ROOM(REVERB_LENGTH_1) + REVERB_ROOM(REVERB_LENGTH_2) + REVERB_ROOM(REVERB_LENGTH_3)];
 /// @brief reverb diffuser audio
 static float reverbDiffusers[REVERB_DIFFUSER_COUNT][REVERB_DIFFUSER_MAX];
-static const uint32_t REVERB_DIFFUSER_LENGTHS[REVERB_DIFFUSER_COUNT] = { 241u, REVERB_DIFFUSER_MAX };
+DSP_FAST_DATA static const uint32_t REVERB_DIFFUSER_LENGTHS[REVERB_DIFFUSER_COUNT] = { 241u, REVERB_DIFFUSER_MAX };
 
 /// @brief DSP state carried between blocks
 static struct {
@@ -304,6 +352,24 @@ static struct {
     uint32_t chorusWriteIndex;
     uint32_t flangerWriteIndex;
     float    lfoPhase;          ///< chorus LFO, 0 to 1
+    float    wowPhase;          ///< delay wow LFO, 0 to 1
+    float    spaceDrive;        ///< smoothed configSpaceFeedbackDrive
+    float    spaceGrit;         ///< smoothed configSpaceGrit
+    float    spaceClipInverse;  ///< 1 / the loop saturation level, set per block
+    float    spaceGritGate;     ///< loop dead zone, of the saturation level, set per block
+    float    spaceGritSendGain; ///< send overdrive gain, set per block
+    float    spaceGritBias;     ///< send offset, set per block
+    float    spaceGritBiasOut;  ///< soft_clip(spaceGritBias), taken back off
+    float    spacePresence;     ///< wet upper-mid boost - 1, set per block
+    space_dirt_t delayDirt;     ///< send overdrive states
+    space_dirt_t reverbDirt;
+    float    delayRaspLow[2];   ///< upper-mid band states, short and long tap
+    float    delayRaspHigh[2];
+    float    reverbRaspLow[2];  ///< upper-mid band states, left and right
+    float    reverbRaspHigh[2];
+    float    reverbModulationPhase[REVERB_LINE_COUNT];  ///< line drift LFOs, 0 to 1
+    float    reverbModulationDepth;  ///< smoothed, samples
+    float    chorusWarmth;      ///< smoothed configChorusWarmth
     float    flangerLfoPhase;   ///< 0 to 1
     float    flangerDampLeft;   ///< flanger feedback low-pass states
     float    flangerDampRight;
@@ -341,6 +407,12 @@ static struct {
     float    fuzzPreLow;        ///< low pass before the clipping
     float    fuzzCharacter;     ///< smoothed configFuzzCharacter
     float    fuzzBias;          ///< first stage offset, set per block from the character
+    float    fuzzGrit;          ///< smoothed configFuzzGrit
+    float    fuzzGate;          ///< second stage dead zone, set per block from the grit
+    float    fuzzSecondBias;    ///< second stage offset, set per block from the grit
+    float    fuzzPresence;      ///< upper-mid boost - 1, set per block from the grit
+    float    fuzzPresenceLow;   ///< low-pass states picking out the upper mids
+    float    fuzzPresenceHigh;
     float    fuzzPreLowCoeff;   ///< per-block filter coefficients from the character
     float    fuzzInterstageCoeff;
     float    fuzzLowCoeff;
@@ -362,6 +434,7 @@ static struct {
     float    trackingThreshold; ///< depth times the reference, raised at once by each new peak
     float    trackingMakeup;    ///< gain under the threshold
     float    trackingSlope;     ///< 1 / ratio - 1, set per block
+    float    trackingGainMax;   ///< most gain, set per block
     float    trackingGain;      ///< smoothed compressor gain
 
     // drive follower
@@ -371,19 +444,6 @@ static struct {
     float    followAttackCoeff; ///< gain rise, set per block from the fuzz
     float    followReferenceLow; ///< high-pass state on the reference
     float    followHoldLevel;   ///< under this the gain holds, set per block
-
-    // fuzz sustainer
-    float    sustainFast;       ///< level detector
-    float    sustainSlow;       ///< slow level, for spotting new picks
-    float    sustainHeld;       ///< level of the last pick, falling slowly
-    float    sustainGain;       ///< smoothed gain into the fuzz
-    float    sustainMax;        ///< most gain, set per block from the config
-    bool     sustainOnset;      ///< inside a new pick's attack
-    bool     sustainTrailing;   ///< the note is trailing off, until the next pick
-    float    sustainTrail;      ///< level into the fuzz while trailing off
-    float    sustainNoise;      ///< input noise floor estimate
-    float    sustainBandFirst;  ///< low-pass states picking out the note band
-    float    sustainBandSecond;
 
     // dry path delayed to line up with the oversampled clippers
     float    alignedDry[OVERSAMPLE_LATENCY + 1u];
@@ -431,6 +491,7 @@ static struct {
     ramp_t   chorusCrossfeed;
     ramp_t   chorusDelayLeft;   ///< samples
     ramp_t   chorusDelayRight;  ///< samples
+    ramp_t   reverbModulation[REVERB_LINE_COUNT];  ///< line drift, samples
     ramp_t   flangerMix;
     ramp_t   flangerFeedback;
     ramp_t   flangerDelayLeft;  ///< samples
@@ -573,7 +634,7 @@ static inline float soft_clip_integral(float x)
 
 /// @brief soft_clip with first-order antiderivative anti-aliasing (ADAA): the average of the
 /// curve between this input and the last, which cancels much of the aliasing
-static inline float soft_clip_adaa(float *previous, float x)
+DSP_FAST_CODE static inline float soft_clip_adaa(float *previous, float x)
 {
     float last = *previous;
     *previous = x;
@@ -703,7 +764,15 @@ static inline float tracking_compressor(float input, float amount)
     // the gain follows the detector every sample. it drops at once and only rises smoothly
     float over = fmaxf(dsp.trackingDryFast, 1e-9f) / dsp.trackingThreshold;
     float gain = (over >= 1.0f) ? dsp.trackingMakeup * fast_exp2(dsp.trackingSlope * fast_log2(over)) : dsp.trackingMakeup;
-    gain = clampf(gain, TRACKING_COMPRESSOR_GAIN_MIN, TRACKING_COMPRESSOR_GAIN_MAX);
+    // the lift fades out as the dry input sinks towards the noise floor, so notes keep their sustain
+    // but the noise between them isn't raised: TRACKING_COMPRESSOR_LIFT_FADE dB less lift per dB under
+    // TRACKING_COMPRESSOR_LIFT_FLOOR
+    float gainMax = dsp.trackingGainMax;
+    if (dsp.trackingDryFast < TRACKING_COMPRESSOR_LIFT_FLOOR) {
+        float under = fast_log2(TRACKING_COMPRESSOR_LIFT_FLOOR / fmaxf(dsp.trackingDryFast, 1e-9f));
+        gainMax = fmaxf(1.0f, gainMax * fast_exp2(-TRACKING_COMPRESSOR_LIFT_FADE * under));
+    }
+    gain = clampf(gain, TRACKING_COMPRESSOR_GAIN_MIN, gainMax);
     if (gain < dsp.trackingGain) dsp.trackingGain = gain;
     else dsp.trackingGain += TIME_COEFF(TRACKING_COMPRESSOR_SMOOTH_MS) * (gain - dsp.trackingGain);
     return input + amount * (dsp.trackingGain - 1.0f) * input;
@@ -719,66 +788,9 @@ static inline float fuzz_stages(float x, float secondGain)
     float coupled = first - dsp.fuzzCoupling;
     dsp.fuzzCoupling += dsp.fuzzCouplingCoeff * coupled;
     dsp.fuzzInterstage += dsp.fuzzInterstageCoeff * (coupled - dsp.fuzzInterstage);
-    return soft_clip_adaa(&dsp.fuzzSecondPrevious, secondGain * dsp.fuzzInterstage);
-}
-
-/// @brief gain into the fuzz that holds each note up near its own pick level as it decays, so
-/// soft picks and a turned-down guitar stay quieter. the held level falls at FUZZ_SUSTAIN_DECAY_DB.
-/// once a note needs more than the most gain, the gain eases back to 1 so string noise isn't lifted
-static inline float fuzz_sustain(float input)
-{
-    // only the note's band is sustained and listened to: hiss and whine above it keep their gain
-    // and can't hold the sustain open. the fuzz rebuilds the note's highs from its harmonics
-    dsp.sustainBandFirst  += ONEPOLE_COEFF(FUZZ_SUSTAIN_BAND_HZ) * (input - dsp.sustainBandFirst);
-    dsp.sustainBandSecond += ONEPOLE_COEFF(FUZZ_SUSTAIN_BAND_HZ) * (dsp.sustainBandFirst - dsp.sustainBandSecond);
-    float band = dsp.sustainBandSecond;
-    float magnitude = fabsf(band);
-    dsp.sustainFast += ((magnitude > dsp.sustainFast) ? TIME_COEFF(FUZZ_SUSTAIN_ATTACK_MS) : TIME_COEFF(FUZZ_SUSTAIN_RELEASE_MS))
-                     * (magnitude - dsp.sustainFast);
-    dsp.sustainSlow += TIME_COEFF(FUZZ_SUSTAIN_ONSET_MS) * (dsp.sustainFast - dsp.sustainSlow);
-
-    // noise floor: follows the quietest the input gets, falling quickly in gaps and creeping up
-    // slowly while playing, so a long note doesn't raise it much
-    if (dsp.sustainSlow < dsp.sustainNoise) {
-        dsp.sustainNoise += TIME_COEFF(FUZZ_SUSTAIN_NOISE_FALL_MS) * (dsp.sustainSlow - dsp.sustainNoise);
-    } else {
-        dsp.sustainNoise *= expf(FUZZ_SUSTAIN_NOISE_RISE_DB * 0.1151293f / SAMPLE_SPEED);
-    }
-    dsp.sustainNoise = clampf(dsp.sustainNoise, FUZZ_SUSTAIN_FLOOR, FUZZ_SUSTAIN_NOISE_MAX);
-    // the note must stay this far over the noise to be held
-    float noteFloor = FUZZ_SUSTAIN_MARGIN * dsp.sustainNoise;
-
-    // a new pick restarts the held level, even when softer than the last note. noise never counts
-    bool onset = dsp.sustainFast > FUZZ_SUSTAIN_ONSET_RATIO * dsp.sustainSlow && dsp.sustainFast > noteFloor;
-    if (onset && !dsp.sustainOnset) {
-        dsp.sustainHeld = dsp.sustainFast;
-        dsp.sustainTrailing = false;
-    }
-    dsp.sustainOnset = onset;
-    dsp.sustainHeld *= expf(-FUZZ_SUSTAIN_DECAY_DB * 0.1151293f / SAMPLE_SPEED);
-    if (dsp.sustainFast > dsp.sustainHeld) dsp.sustainHeld = dsp.sustainFast;
-
-    // gain = held / level, up to the most gain
-    float level = fmaxf(dsp.sustainFast, 1e-9f);
-    float ratio = dsp.sustainHeld / level;
-    float clean = level / noteFloor;
-    // once the note nears the noise (FUZZ_SUSTAIN_TRAIL_START over the note floor) or has decayed
-    // past the hold, the gain falls at FUZZ_SUSTAIN_TRAIL_DB per second from where it was, so the
-    // note trails off instead of stopping, and is mostly down by the time the note reaches the noise
-    // only once the attack is over and the note is decaying, so silence before a pick doesn't count
-    bool decaying = !dsp.sustainOnset && ratio > 1.0f;
-    if (!dsp.sustainTrailing && decaying && (clean < FUZZ_SUSTAIN_TRAIL_START || ratio > FUZZ_SUSTAIN_HOLD_RATIO * dsp.sustainMax)) {
-        dsp.sustainTrailing = true;
-        dsp.sustainTrail = dsp.sustainGain;
-    }
-    float target = fmaxf(1.0f, fminf(ratio, dsp.sustainMax));
-    if (dsp.sustainTrailing) {
-        dsp.sustainTrail *= expf(-FUZZ_SUSTAIN_TRAIL_DB * 0.1151293f / SAMPLE_SPEED);
-        target = fmaxf(1.0f, fminf(target, dsp.sustainTrail));
-    }
-    // a new pick drops the gain at once, through the ratio
-    dsp.sustainGain += TIME_COEFF(FUZZ_SUSTAIN_SMOOTH_MS) * (target - dsp.sustainGain);
-    return input + (dsp.sustainGain - 1.0f) * band;
+    // grit: near zero the second stage cuts off, like a starved transistor, and it clips unevenly
+    float gated = dsp.fuzzInterstage - clampf(dsp.fuzzInterstage, -dsp.fuzzGate, dsp.fuzzGate);
+    return soft_clip_adaa(&dsp.fuzzSecondPrevious, secondGain * (gated + dsp.fuzzSecondBias));
 }
 
 /// @brief one sample of fuzz: two clipping stages with filtering between them, like an analog
@@ -805,6 +817,10 @@ static inline float fuzz_process(float input, float firstGain, float secondGain,
     // the clipping rebuilds the lows, so they are cut again after it
     dsp.fuzzShelfLow += ONEPOLE_COEFF(FUZZ_SHELF_HZ) * (centred - dsp.fuzzShelfLow);
     centred -= dsp.fuzzShelfCut * dsp.fuzzShelfLow;
+    // grit: the upper mids lifted, where the rasp is
+    dsp.fuzzPresenceHigh += ONEPOLE_COEFF(FUZZ_GRIT_PRESENCE_HIGH_HZ) * (centred - dsp.fuzzPresenceHigh);
+    dsp.fuzzPresenceLow  += ONEPOLE_COEFF(FUZZ_GRIT_PRESENCE_LOW_HZ) * (centred - dsp.fuzzPresenceLow);
+    centred += dsp.fuzzPresence * (dsp.fuzzPresenceHigh - dsp.fuzzPresenceLow);
 
     dsp.fuzzToneFirst  += toneCoeff * (centred - dsp.fuzzToneFirst);
     dsp.fuzzToneSecond += toneCoeff * (dsp.fuzzToneFirst - dsp.fuzzToneSecond);
@@ -851,48 +867,47 @@ static inline float drive_follow(float reference, float wet, float amount)
     return wet + amount * (dsp.followGain - 1.0f) * wet;
 }
 
-/// @brief one sample of delay: mono in, stereo out with the repeats added. ping-pong feeds back from
-/// the long tap so repeats land L, R, L, R; the pan modes fade the far side as repeats age
-static inline void delay_process(float input, stereo_state_t mode, float delayTime, float feedback, float send,
-                                 float mix, float toneCoeff, float *left, float *right)
+/// @brief saturation in the delay and reverb feedback loops: level times soft_clip(x / level), with a
+/// dead zone of gateShare of the level. level 0 = off, the loop stays linear
+static inline float loop_saturate(float x, float level, float gateShare)
 {
-    float ageShort;
-    float tapShort    = delay_read(delayTime, &ageShort);
-    float tapLong     = 0.0f;
-    float feedbackTap = tapShort;
-    float feedbackAge = ageShort;
-    if (mode == STEREO_PINGPONG) {
-        tapLong     = delay_read(2.0f * delayTime, &feedbackAge);
-        feedbackTap = tapLong;
-    }
+    if (level <= 0.0f) return x;
+    // grit: a dead zone, so the loop cuts off near zero and the repeats break up as they fade
+    float gate = gateShare * level;
+    float gated = x - clampf(x, -gate, gate);
+    return level * soft_clip(gated * dsp.spaceClipInverse);
+}
 
-    // older repeats get darker than the tone setting
-    float lowpassCoeff = toneCoeff * (1.0f - RECENCY_MAXDARK * clampf(feedbackAge * (1.0f / RECENCY_FULL), 0.0f, 1.0f));
-    dsp.feedbackLowpass += lowpassCoeff * (feedbackTap - dsp.feedbackLowpass);
-    float feedbackSample = feedback * dsp.feedbackLowpass;
-    float delayInput     = send * input;
+/// @brief grit on a send into the delay or reverb: overdriven unevenly into SPACE_GRIT_SEND_LEVEL,
+/// band limited like the fuzz (low pass before, ADAA clip, 4-pole low pass after) so it is grit, not
+/// fizz, and high passed so the uneven clipping's offset doesn't build up in the loop. crossfaded in
+static inline float space_dirt(float x, space_dirt_t *state)
+{
+    if (dsp.spaceGrit <= 0.001f) return x;
+    state->preLow += ONEPOLE_COEFF(SPACE_GRIT_SEND_PRE_LOWPASS_HZ) * (x - state->preLow);
+    float driven = dsp.spaceGritSendGain * state->preLow * (1.0f / SPACE_GRIT_SEND_LEVEL) + dsp.spaceGritBias;
+    float dirty = SPACE_GRIT_SEND_LEVEL * (soft_clip_adaa(&state->clipPrevious, driven) - dsp.spaceGritBiasOut);
+    state->postFirst  += ONEPOLE_COEFF(SPACE_GRIT_SEND_LOWPASS_HZ) * (dirty - state->postFirst);
+    state->postSecond += ONEPOLE_COEFF(SPACE_GRIT_SEND_LOWPASS_HZ) * (state->postFirst - state->postSecond);
+    state->postThird  += ONEPOLE_COEFF(SPACE_GRIT_SEND_LOWPASS_HZ) * (state->postSecond - state->postThird);
+    state->postFourth += ONEPOLE_COEFF(SPACE_GRIT_SEND_LOWPASS_HZ) * (state->postThird - state->postFourth);
+    float centred = state->postFourth - state->highpass;
+    state->highpass += ONEPOLE_COEFF(SPACE_GRIT_SEND_HIGHPASS_HZ) * centred;
+    return x + dsp.spaceGrit * (centred - x);
+}
 
-    // age of the new sample: magnitude-weighted mean of dry (0) and repeat (its age + 1)
-    float magnitudeSum = fabsf(delayInput) + fabsf(feedbackSample);
-    float writeAge = (magnitudeSum > 1e-9f) ? fabsf(feedbackSample) * (feedbackAge + 1.0f) / magnitudeSum : 0.0f;
-    writeAge += 0.5f;
-    delayLine[dsp.delayWriteIndex] = delayInput + feedbackSample;
-    delayAge[dsp.delayWriteIndex]  = (uint8_t)(writeAge > 255.0f ? 255.0f : writeAge);
-    dsp.delayWriteIndex = (dsp.delayWriteIndex + 1u == DELAY_LENGTH) ? 0u : dsp.delayWriteIndex + 1u;
-
-    // pan modes: near side stays at unity, far side fades as the repeat ages
-    float farGain     = 1.0f - clampf(ageShort * dsp.panStep, 0.0f, 1.0f);
-    float repeatLeft  = (mode == STEREO_PANRIGHT) ? farGain * tapShort : tapShort;
-    float repeatRight = (mode == STEREO_PINGPONG) ? tapLong
-                      : (mode == STEREO_PANLEFT)  ? farGain * tapShort : tapShort;
-
-    *left  = input + mix * repeatLeft;
-    *right = input + mix * repeatRight;
+/// @brief grit on the wet: the upper mids lifted, where the rasp is
+static inline float space_rasp(float x, float *lowState, float *highState)
+{
+    if (dsp.spacePresence <= 0.0f) return x;
+    *highState += ONEPOLE_COEFF(FUZZ_GRIT_PRESENCE_HIGH_HZ) * (x - *highState);
+    *lowState  += ONEPOLE_COEFF(FUZZ_GRIT_PRESENCE_LOW_HZ) * (x - *lowState);
+    return x + dsp.spacePresence * (*highState - *lowState);
 }
 
 /// @brief one stereo sample of chorus: two lines, each feeding the other, each fed by its own side
 static inline void chorus_process(float *left, float *right, stereo_state_t mode, float mix, float crossfeed,
-                                  float delayLeft, float delayRight)
+                                  float delayLeft, float delayRight, float wetCoeff)
 {
     float chorusLeft  = chorus_read(chorusLineLeft, delayLeft);
     float chorusRight = chorus_read(chorusLineRight, delayRight);
@@ -911,16 +926,62 @@ static inline void chorus_process(float *left, float *right, stereo_state_t mode
     }
     // like an analog chorus: the wet signal is rolled off steeply on top and thinned in the lows,
     // so it sits behind the dry and chords don't get woolly as the pitch moves
-    dsp.chorusWetLeft        += ONEPOLE_COEFF(CHORUS_WET_HZ) * (chorusLeft - dsp.chorusWetLeft);
-    dsp.chorusWetRight       += ONEPOLE_COEFF(CHORUS_WET_HZ) * (chorusRight - dsp.chorusWetRight);
-    dsp.chorusWetSecondLeft  += ONEPOLE_COEFF(CHORUS_WET_HZ) * (dsp.chorusWetLeft - dsp.chorusWetSecondLeft);
-    dsp.chorusWetSecondRight += ONEPOLE_COEFF(CHORUS_WET_HZ) * (dsp.chorusWetRight - dsp.chorusWetSecondRight);
+    dsp.chorusWetLeft        += wetCoeff * (chorusLeft - dsp.chorusWetLeft);
+    dsp.chorusWetRight       += wetCoeff * (chorusRight - dsp.chorusWetRight);
+    dsp.chorusWetSecondLeft  += wetCoeff * (dsp.chorusWetLeft - dsp.chorusWetSecondLeft);
+    dsp.chorusWetSecondRight += wetCoeff * (dsp.chorusWetRight - dsp.chorusWetSecondRight);
     dsp.chorusWetLowLeft     += ONEPOLE_COEFF(CHORUS_WET_HIGHPASS_HZ) * (dsp.chorusWetSecondLeft - dsp.chorusWetLowLeft);
     dsp.chorusWetLowRight    += ONEPOLE_COEFF(CHORUS_WET_HIGHPASS_HZ) * (dsp.chorusWetSecondRight - dsp.chorusWetLowRight);
     chorusLeft  = dsp.chorusWetSecondLeft - dsp.chorusWetLowLeft;
     chorusRight = dsp.chorusWetSecondRight - dsp.chorusWetLowRight;
     *left  += mix * (chorusLeft - *left);
     *right += mix * (chorusRight - *right);
+}
+
+/// @brief one stereo sample of delay, after the chorus: the line takes the middle of the two sides
+/// and the repeats are added to each. ping-pong feeds back from the long tap so repeats land
+/// L, R, L, R; the pan modes fade the far side as repeats age
+static inline void delay_process(float *left, float *right, stereo_state_t mode, float delayTime, float feedback,
+                                 float send, float mix, float toneCoeff, float clipLevel)
+{
+    float input = 0.5f * (*left + *right);
+    float ageShort;
+    float tapShort    = delay_read(delayTime, &ageShort);
+    float tapLong     = 0.0f;
+    float feedbackTap = tapShort;
+    float feedbackAge = ageShort;
+    if (mode == STEREO_PINGPONG) {
+        tapLong     = delay_read(2.0f * delayTime, &feedbackAge);
+        feedbackTap = tapLong;
+    }
+
+    // older repeats get darker than the tone setting
+    float lowpassCoeff = toneCoeff * (1.0f - RECENCY_MAXDARK * clampf(feedbackAge * (1.0f / RECENCY_FULL), 0.0f, 1.0f));
+    dsp.feedbackLowpass += lowpassCoeff * (feedbackTap - dsp.feedbackLowpass);
+    // driven, the feedback runs past unity and the saturation holds the repeats at its level
+    float feedbackSample = loop_saturate(feedback * dsp.feedbackLowpass, clipLevel, dsp.spaceGritGate);
+    float delayInput     = send * space_dirt(input, &dsp.delayDirt);
+
+    // age of the new sample: magnitude-weighted mean of dry (0) and repeat (its age + 1)
+    float magnitudeSum = fabsf(delayInput) + fabsf(feedbackSample);
+    float writeAge = (magnitudeSum > 1e-9f) ? fabsf(feedbackSample) * (feedbackAge + 1.0f) / magnitudeSum : 0.0f;
+    writeAge += 0.5f;
+    delayLine[dsp.delayWriteIndex] = delayInput + feedbackSample;
+    delayAge[dsp.delayWriteIndex]  = (uint8_t)(writeAge > 255.0f ? 255.0f : writeAge);
+    dsp.delayWriteIndex = (dsp.delayWriteIndex + 1u == DELAY_LENGTH) ? 0u : dsp.delayWriteIndex + 1u;
+
+    // grit on the repeats heard (not the feedback, which the saturation already dirties)
+    tapShort = space_rasp(tapShort, &dsp.delayRaspLow[0], &dsp.delayRaspHigh[0]);
+    if (mode == STEREO_PINGPONG) tapLong = space_rasp(tapLong, &dsp.delayRaspLow[1], &dsp.delayRaspHigh[1]);
+
+    // pan modes: near side stays at unity, far side fades as the repeat ages
+    float farGain     = 1.0f - clampf(ageShort * dsp.panStep, 0.0f, 1.0f);
+    float repeatLeft  = (mode == STEREO_PANRIGHT) ? farGain * tapShort : tapShort;
+    float repeatRight = (mode == STEREO_PINGPONG) ? tapLong
+                      : (mode == STEREO_PANLEFT)  ? farGain * tapShort : tapShort;
+
+    *left  += mix * repeatLeft;
+    *right += mix * repeatRight;
 }
 
 /// @brief reads a flanger line with 4-point cubic interpolation, delay samples behind the write index
@@ -958,9 +1019,10 @@ static inline void flanger_process(float *left, float *right, float mix, float f
 
 /// @brief one sample of reverb: two allpass diffusers into four feedback lines mixed
 /// into each other (feedback delay network). returns a separate tail for each side
-static inline void reverb_process(float input, float feedback, float dampCoeff, float diffuserGain, float size, float *left, float *right)
+static inline void reverb_process(float input, float feedback, float dampCoeff, float diffuserGain, float size,
+                                  const float *modulation, float clipLevel, float *left, float *right)
 {
-    float diffused = REVERB_INPUT_GAIN * input;
+    float diffused = REVERB_INPUT_GAIN * space_dirt(input, &dsp.reverbDirt);
     for (int k = 0; k < REVERB_DIFFUSER_COUNT; k++) {
         uint32_t index = dsp.reverbDiffuserIndex[k];
         float delayed = reverbDiffusers[k][index];
@@ -976,7 +1038,8 @@ static inline void reverb_process(float input, float feedback, float dampCoeff, 
     // fraction is kept in 0.1 to 1.1, where the allpass is well behaved; at size 1 it is exactly 1
     for (int k = 0; k < REVERB_LINE_COUNT; k++) {
         const float *line = &reverbLines[REVERB_LINE_STARTS[k]];
-        float delay = REVERB_LINE_LENGTHS[k] * size;
+        // each line's length drifts slowly at its own rate, so the tail shimmers
+        float delay = REVERB_LINE_LENGTHS[k] * size + modulation[k];
         uint32_t whole = (uint32_t)(delay - 0.1f);
         float fraction = delay - (float)whole;
         float allpassCoeff = (1.0f - fraction) / (1.0f + fraction);
@@ -1003,12 +1066,13 @@ static inline void reverb_process(float input, float feedback, float dampCoeff, 
     for (int k = 0; k < REVERB_LINE_COUNT; k++) {
         uint32_t index = dsp.reverbLineIndex[k];
         dsp.reverbDamping[k] += dampCoeff * (mixed[k] - dsp.reverbDamping[k]);
-        reverbLines[REVERB_LINE_STARTS[k] + index] = ((k < 2) ? diffused : -diffused) + feedback * dsp.reverbDamping[k];
+        // driven, the feedback runs past unity and the saturation holds the tail at its level
+        reverbLines[REVERB_LINE_STARTS[k] + index] = ((k < 2) ? diffused : -diffused) + loop_saturate(feedback * dsp.reverbDamping[k], clipLevel, 0.0f);
         dsp.reverbLineIndex[k] = (index + 1u == REVERB_LINE_ROOMS[k]) ? 0u : index + 1u;
     }
 
-    *left  = tap[0] + tap[2];
-    *right = tap[1] + tap[3];
+    *left  = space_rasp(tap[0] + tap[2], &dsp.reverbRaspLow[0], &dsp.reverbRaspHigh[0]);
+    *right = space_rasp(tap[1] + tap[3], &dsp.reverbRaspLow[1], &dsp.reverbRaspHigh[1]);
 }
 
 /// @brief untouched below OUTPUT_LIMIT_KNEE, then curves smoothly towards full scale
@@ -1028,7 +1092,7 @@ static inline float output_tilt(float x, float *lowState, float lowGain, float h
     return lowGain * *lowState + highGain * (x - *lowState);
 }
 
-void dsp_block(const int32_t *in, int32_t *out)
+DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
 {
     // a mono output connection forces mono
     stereo_state_t mode = (ioState == IO_STATE_ENABLED_MONO) ? STEREO_DISABLED : stereoState;
@@ -1066,13 +1130,19 @@ void dsp_block(const int32_t *in, int32_t *out)
     if (smoothFast == 1.0f) dsp.fuzzCharacter = configFuzzCharacter();
     dsp.fuzzCharacter += smoothFast * (configFuzzCharacter() - dsp.fuzzCharacter);
     float character   = dsp.fuzzCharacter;
-    float secondShare = FUZZ_SECOND_SHARE_WARM + (FUZZ_SECOND_SHARE_HARSH - FUZZ_SECOND_SHARE_WARM) * character;
+    float secondShare = FUZZ_SECOND_SHARE_WARM + (FUZZ_SECOND_SHARE_HARSH - FUZZ_SECOND_SHARE_WARM) * character
+                      + FUZZ_GRIT_SECOND_SHARE * configFuzzGrit();
     dsp.fuzzBias            = FUZZ_BIAS_WARM + (FUZZ_BIAS_HARSH - FUZZ_BIAS_WARM) * character;
     dsp.fuzzPreLowCoeff     = ONEPOLE_COEFF(FUZZ_PRE_LOWPASS_WARM_HZ * powf(FUZZ_PRE_LOWPASS_HARSH_HZ / FUZZ_PRE_LOWPASS_WARM_HZ, character));
     dsp.fuzzInterstageCoeff = ONEPOLE_COEFF_2X(FUZZ_INTERSTAGE_WARM_HZ * powf(FUZZ_INTERSTAGE_HARSH_HZ / FUZZ_INTERSTAGE_WARM_HZ, character));
     dsp.fuzzLowCoeff        = ONEPOLE_COEFF(FUZZ_LOWPASS_WARM_HZ * powf(FUZZ_LOWPASS_HARSH_HZ / FUZZ_LOWPASS_WARM_HZ, character));
     // the fuzz gain is split between the stages: secondShare of it, in dB, goes to the second
-    float fuzzTotalGain  = FUZZ_GAIN_MIN * powf(FUZZ_GAIN_MAX / FUZZ_GAIN_MIN, configFuzzGain());
+    if (smoothFast == 1.0f) dsp.fuzzGrit = configFuzzGrit();
+    dsp.fuzzGrit += smoothFast * (configFuzzGrit() - dsp.fuzzGrit);
+    dsp.fuzzGate       = FUZZ_GRIT_GATE * dsp.fuzzGrit;
+    dsp.fuzzSecondBias = FUZZ_GRIT_SECOND_BIAS * dsp.fuzzGrit;
+    dsp.fuzzPresence   = (FUZZ_GRIT_PRESENCE - 1.0f) * dsp.fuzzGrit;
+    float fuzzTotalGain  = FUZZ_GAIN_MIN * powf(FUZZ_GAIN_MAX / FUZZ_GAIN_MIN, configFuzzGain()) * powf(FUZZ_GRIT_GAIN, configFuzzGrit());
     float fuzzSecondGain = powf(fuzzTotalGain, secondShare);
     ramp_to(&dsp.fuzzGain,       fuzzTotalGain / fuzzSecondGain, smoothFast);
     ramp_to(&dsp.fuzzSecondGain, fuzzSecondGain, smoothFast);
@@ -1084,9 +1154,6 @@ void dsp_block(const int32_t *in, int32_t *out)
     dsp.fuzzCouplingCoeff = ONEPOLE_COEFF_2X(FUZZ_COUPLING_MIN_HZ + (FUZZ_COUPLING_MAX_HZ - FUZZ_COUPLING_MIN_HZ) * dsp.fuzzAmount);
     dsp.fuzzShelfCut      = FUZZ_SHELF_CUT_MAX * dsp.fuzzAmount;
     float fuzzToneCoeff = ONEPOLE_COEFF(FUZZ_TONE_MIN_HZ * powf(FUZZ_TONE_RATIO, dsp.fuzzTone));
-    // the noise estimate starts high and falls to the real floor, it only creeps upwards
-    if (smoothFast == 1.0f) dsp.sustainNoise = FUZZ_SUSTAIN_NOISE_MAX;
-    dsp.sustainMax += smoothFast * (1.0f + (FUZZ_SUSTAIN_GAIN_MAX - 1.0f) * configFuzzSustain() - dsp.sustainMax);
     // each clipper is skipped when its share of the output is under 0.1% for the whole block,
     // so full fuzz doesn't also pay for the overdrive, and the overdrive range for the fuzz
     bool overdriveHidden = dsp.fuzzMix.value > 0.999f && dsp.fuzzMix.smoothed > 0.999f;
@@ -1113,6 +1180,7 @@ void dsp_block(const int32_t *in, int32_t *out)
         float depth = TRACKING_COMPRESSOR_THRESHOLD * powf(TRACKING_COMPRESSOR_THRESHOLD_TOP / TRACKING_COMPRESSOR_THRESHOLD, top);
         float fallDb = TRACKING_COMPRESSOR_REFERENCE_FALL_DB + (TRACKING_COMPRESSOR_REFERENCE_FALL_TOP_DB - TRACKING_COMPRESSOR_REFERENCE_FALL_DB) * top;
         dsp.trackingSlope = 1.0f / ratio - 1.0f;
+        dsp.trackingGainMax = TRACKING_COMPRESSOR_GAIN_MAX * powf(TRACKING_COMPRESSOR_GAIN_MAX_TOP / TRACKING_COMPRESSOR_GAIN_MAX, top);
         // peaks raise it per sample in tracking_compressor; here it only falls
         dsp.trackingReference = fmaxf(dsp.trackingReference * powf(10.0f, -fallDb * (float)FRAMES / (20.0f * SAMPLE_SPEED)), 1e-6f);
         // into the fuzz, the peak is set to FUZZ_INPUT_LEVEL whatever the guitar volume, so the
@@ -1122,28 +1190,6 @@ void dsp_block(const int32_t *in, int32_t *out)
         dsp.trackingThreshold = depth * dsp.trackingReference;
         dsp.trackingMakeup    = powf(depth, dsp.trackingSlope);
     }
-
-    // delay ------
-    // the time comes from the tap tempo button. with no tempo set the repeats fade out and nothing
-    // more goes in; the time stays where it was so the last repeats don't bend
-    float tapMs = configDelayTapMs();
-    bool delaySet = tapMs > 0.0f;
-    if (delaySet || smoothSlow == 1.0f) {
-        float delayTarget = clampf(tapMs * (SAMPLE_SPEED / 1000.0f), DELAY_MIN_SAMPLES, DELAY_MAX_SAMPLES);
-        // wow: the delay time wobbles with the chorus LFO, like a worn tape machine
-        delayTarget += DELAY_WOW_MAX * configDelayWow() * sinf(2.0f * PI_F * dsp.lfoPhase);
-        // ping-pong reads at twice the delay time
-        if (mode == STEREO_PINGPONG) delayTarget = fminf(delayTarget, 0.5f * DELAY_MAX_SAMPLES);
-        ramp_to(&dsp.delayTime, delayTarget, smoothSlow);
-    } else {
-        ramp_to(&dsp.delayTime, dsp.delayTime.smoothed, 1.0f);
-    }
-    ramp_to(&dsp.delayFeedback,   DELAY_MAX_FEEDBACK * configDelaySustain(), smoothFast);
-    ramp_to(&dsp.delaySend,       delaySet ? configDelayStrength() : 0.0f, smoothFast);
-    ramp_to(&dsp.delayMix,        delaySet ? configDelayMix() : 0.0f, smoothFast);
-    dsp.delayTone += smoothFast * (configDelayTone() - dsp.delayTone);
-    dsp.panStep   += smoothFast * (PAN_STEP_MAX * configPanSpeed() - dsp.panStep);
-    float delayToneCoeff = ONEPOLE_COEFF(DELAY_TONE_MIN_HZ * powf(DELAY_TONE_RATIO, dsp.delayTone));
 
     // chorus ------
     ramp_to(&dsp.chorusMix,       configChorusMix(), smoothFast);
@@ -1164,6 +1210,43 @@ void dsp_block(const int32_t *in, int32_t *out)
     float lfoAngle     = 2.0f * PI_F * dsp.lfoPhase;
     ramp_to(&dsp.chorusDelayLeft,  dsp.chorusCentre + depthSamples * sinf(lfoAngle), 1.0f);
     ramp_to(&dsp.chorusDelayRight, dsp.chorusCentre + depthSamples * sinf(lfoAngle + 0.5f * PI_F), 1.0f);
+    dsp.chorusWarmth += smoothFast * (configChorusWarmth() - dsp.chorusWarmth);
+    float chorusWetCoeff = ONEPOLE_COEFF(CHORUS_WET_HZ * powf(CHORUS_WET_WARM_HZ / CHORUS_WET_HZ, dsp.chorusWarmth));
+
+    // delay ------
+    dsp.wowPhase += DELAY_WOW_RATE_HZ * ((float)FRAMES / SAMPLE_SPEED);
+    if (dsp.wowPhase >= 1.0f) dsp.wowPhase -= 1.0f;
+    // the delay and reverb loops: saturation only while driven, so they stay linear otherwise
+    dsp.spaceDrive += smoothFast * (configSpaceFeedbackDrive() - dsp.spaceDrive);
+    dsp.spaceGrit  += smoothFast * (configSpaceGrit() - dsp.spaceGrit);
+    dsp.spaceGritGate     = SPACE_GRIT_GATE * dsp.spaceGrit;
+    dsp.spaceGritSendGain = 1.0f + (SPACE_GRIT_SEND_DRIVE - 1.0f) * dsp.spaceGrit;
+    dsp.spaceGritBias     = SPACE_GRIT_SEND_BIAS * dsp.spaceGrit;
+    dsp.spaceGritBiasOut  = soft_clip(dsp.spaceGritBias);
+    dsp.spacePresence     = (SPACE_GRIT_PRESENCE - 1.0f) * dsp.spaceGrit;
+    float spaceClipLevel = (dsp.spaceDrive > 0.001f)
+                         ? SPACE_CLIP_LEVEL_LIGHT * powf(SPACE_CLIP_LEVEL_DRIVEN / SPACE_CLIP_LEVEL_LIGHT, dsp.spaceDrive) : 0.0f;
+    dsp.spaceClipInverse = (spaceClipLevel > 0.0f) ? 1.0f / spaceClipLevel : 0.0f;
+    // the time comes from the tap tempo button. with no tempo set the repeats fade out and nothing
+    // more goes in; the time stays where it was so the last repeats don't bend
+    float tapMs = configDelayTapMs();
+    bool delaySet = tapMs > 0.0f;
+    if (delaySet || smoothSlow == 1.0f) {
+        float delayTarget = clampf(tapMs * (SAMPLE_SPEED / 1000.0f), DELAY_MIN_SAMPLES, DELAY_MAX_SAMPLES);
+        // wow: the delay time wobbles slowly, like a worn tape machine
+        delayTarget += DELAY_WOW_MAX * configDelayWow() * sinf(2.0f * PI_F * dsp.wowPhase);
+        // ping-pong reads at twice the delay time
+        if (mode == STEREO_PINGPONG) delayTarget = fminf(delayTarget, 0.5f * DELAY_MAX_SAMPLES);
+        ramp_to(&dsp.delayTime, delayTarget, smoothSlow);
+    } else {
+        ramp_to(&dsp.delayTime, dsp.delayTime.smoothed, 1.0f);
+    }
+    ramp_to(&dsp.delayFeedback,   DELAY_MAX_FEEDBACK * configDelaySustain(), smoothFast);
+    ramp_to(&dsp.delaySend,       delaySet ? configDelayStrength() : 0.0f, smoothFast);
+    ramp_to(&dsp.delayMix,        delaySet ? configDelayMix() : 0.0f, smoothFast);
+    dsp.delayTone += smoothFast * (configDelayTone() - dsp.delayTone);
+    dsp.panStep   += smoothFast * (PAN_STEP_MAX * configPanSpeed() - dsp.panStep);
+    float delayToneCoeff = ONEPOLE_COEFF(DELAY_TONE_MIN_HZ * powf(DELAY_TONE_RATIO, dsp.delayTone));
 
     // flanger ------
     ramp_to(&dsp.flangerMix,      configFlangerMix(), smoothFast);
@@ -1187,7 +1270,18 @@ void dsp_block(const int32_t *in, int32_t *out)
     bool chorusOff = dsp.chorusMix.value < 0.0005f && dsp.chorusMix.smoothed < 0.0005f;
 
     // reverb ------
-    ramp_to(&dsp.reverbFeedback,  REVERB_FEEDBACK_MIN + (REVERB_FEEDBACK_MAX - REVERB_FEEDBACK_MIN) * configReverbDecay(), smoothFast);
+    float reverbFeedbackTarget = REVERB_FEEDBACK_MIN + (REVERB_FEEDBACK_MAX - REVERB_FEEDBACK_MIN) * configReverbDecay();
+    reverbFeedbackTarget += (REVERB_FEEDBACK_DRIVEN - reverbFeedbackTarget) * dsp.spaceDrive;
+    ramp_to(&dsp.reverbFeedback,  reverbFeedbackTarget, smoothFast);
+    // line drift: each line on its own LFO, a little faster than the last
+    dsp.reverbModulationDepth += smoothSlow * ((float)REVERB_MODULATION_MAX_SAMPLES * configReverbModulation() - dsp.reverbModulationDepth);
+    float modulationRate = REVERB_MODULATION_RATE_HZ;
+    for (int k = 0; k < REVERB_LINE_COUNT; k++) {
+        dsp.reverbModulationPhase[k] += modulationRate * ((float)FRAMES / SAMPLE_SPEED);
+        if (dsp.reverbModulationPhase[k] >= 1.0f) dsp.reverbModulationPhase[k] -= 1.0f;
+        ramp_to(&dsp.reverbModulation[k], dsp.reverbModulationDepth * sinf(2.0f * PI_F * dsp.reverbModulationPhase[k]), 1.0f);
+        modulationRate *= REVERB_MODULATION_SPREAD;
+    }
     ramp_to(&dsp.reverbMix,       configReverbMix(), smoothFast);
     // a changing line length bends the pitch of the tail, and every pass bends it again. so the size
     // ignores pot jitter (deadband, except at the ends) and glides slowly. the first block jumps to the knob
@@ -1262,6 +1356,8 @@ void dsp_block(const int32_t *in, int32_t *out)
         float reverbFeedback   = ramp_next(&dsp.reverbFeedback);
         float reverbMix        = ramp_next(&dsp.reverbMix);
         float reverbSize       = ramp_next(&dsp.reverbSize);
+        float reverbModulation[REVERB_LINE_COUNT];
+        for (int k = 0; k < REVERB_LINE_COUNT; k++) reverbModulation[k] = ramp_next(&dsp.reverbModulation[k]);
         float masterMix        = ramp_next(&dsp.masterMix);
 
         // IN1L single-ended inverts the signal. DC must not build up in the feedback
@@ -1294,9 +1390,6 @@ void dsp_block(const int32_t *in, int32_t *out)
         }
         // fuzz: takes the compressed input, not the overdrive output
         if (!fuzzSilent) {
-#if FUZZ_SUSTAIN_ENABLE
-            fuzzInput = fuzz_sustain(fuzzInput);
-#endif
             input += fuzzMix * (fuzz_process(fuzzInputGain * fuzzInput, fuzzGain, fuzzSecondGain, fuzzLevel, fuzzToneCoeff) - input);
         }
 #if DRIVE_FOLLOW_ENABLE
@@ -1308,15 +1401,17 @@ void dsp_block(const int32_t *in, int32_t *out)
         // drive stage volume, so the drive pot doesn't change the level
         input *= driveOutputGain;
 
-        // delay: mono in, stereo from here on
+        // stereo from here on: the chorus lines take their own side
         float left = input, right = input;
-        if (!delayOff) {
-            delay_process(input, mode, delayTime, delayFeedback, delaySend, delayMix, delayToneCoeff, &left, &right);
-        }
 
         // chorus
         if (!chorusOff) {
-            chorus_process(&left, &right, mode, chorusMix, chorusCrossfeed, chorusDelayLeft, chorusDelayRight);
+            chorus_process(&left, &right, mode, chorusMix, chorusCrossfeed, chorusDelayLeft, chorusDelayRight, chorusWetCoeff);
+        }
+
+        // delay: repeats of the chorused signal
+        if (!delayOff) {
+            delay_process(&left, &right, mode, delayTime, delayFeedback, delaySend, delayMix, delayToneCoeff, spaceClipLevel);
         }
 
         // flanger
@@ -1327,7 +1422,8 @@ void dsp_block(const int32_t *in, int32_t *out)
         // reverb
         float reverbLeft = 0.0f, reverbRight = 0.0f;
         if (!reverbOff) {
-            reverb_process(0.5f * (left + right), reverbFeedback, reverbDampCoeff, reverbDiffuserGain, reverbSize, &reverbLeft, &reverbRight);
+            reverb_process(0.5f * (left + right), reverbFeedback, reverbDampCoeff, reverbDiffuserGain, reverbSize,
+                           reverbModulation, spaceClipLevel, &reverbLeft, &reverbRight);
         }
         if (mode == STEREO_DISABLED) {
             reverbLeft = reverbRight = 0.5f * (reverbLeft + reverbRight);
