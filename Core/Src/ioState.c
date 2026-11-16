@@ -10,7 +10,7 @@ volatile float pots[LINPOT_COUNT] = {};
 volatile float battLevel = 0.0f;
 
 volatile io_state_t ioState = IO_STATE_DISABLED;
-volatile stereo_state_t stereoState = STEREO_PINGPONG;
+volatile stereo_state_t stereoState = STEREO_DISABLED;
 volatile bool effectEnabled = false;
 
 // ADC -------------------------------------------------------------

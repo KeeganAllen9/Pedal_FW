@@ -1467,3 +1467,101 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
 - `SPACE_GRIT_ENABLE` 1 (overdriven sends into the delay and reverb, wet rasp), first of the three
   switched off, as it doesn't touch the dry distortion. `FEEDBACK_GUARD_ENABLE` and
   `FUZZ_GRIT_ENABLE` still 0, to come back one at a time. Builds.
+- Space grit by ear: "a bit crushy, but nothing like before". `FEEDBACK_GUARD_ENABLE` 1 next;
+  `FUZZ_GRIT_ENABLE` still 0. Builds.
+
+### 2026-11-16: space grit on the reverb only
+
+- New `SPACE_GRIT_ON_DELAY` (0): the overdriven send and wet rasp now act on the reverb only; the delay
+  send and repeats are clean of them. The delay loop's own saturation, part of the driven space
+  loops (`configSpaceFeedbackDrive`), is unchanged. Sim, drive 1, reverb pot 0.8, reverb muted: 2nd
+  repeat off-harmonic -49 to -54 dB; by the 12th the loop saturation dominates either way (-49).
+  Now on: space grit (reverb only), feedback guard. Off: fuzz grit. Builds.
+
+### 2026-11-16: chorus mostly wet near the top of its range
+
+- `configChorusMix`: +0.35 over modulation 0.4 to 0.55, so the mix is 0.82 at 0.55 and 0.85 at the
+  0.6 handover (was 0.47 and 0.5), still fading out as the flanger takes over. Builds.
+
+### 2026-11-16: warm attack (compressor-driven low pass)
+
+- New `configWarmAttack` (tone full to 0.4, gone by 0.6; drive in over 0.15 to 0.25, out over 0.75 to
+  0.85): a 2-pole low pass on the drive/fuzz, before the follower (which holds the level). Its cutoff
+  follows the tracking compressor's lift: closed (`WARM_ATTACK_CLOSED_HZ` 1 kHz) at 0 dB, the note's
+  peak where the compressor holds it down; open (`WARM_ATTACK_OPEN_HZ` 10 kHz) by
+  `WARM_ATTACK_OPEN_LIFT_DB` (9 dB) of lift as the note decays. Closes in `WARM_ATTACK_CLOSE_MS` (2) on
+  a pick, opens over `WARM_ATTACK_OPEN_MS` (120). Crossfaded in by the amount, so no step at the edges;
+  skipped outside its range or with the compressor idle.
+- First version scaled the opening to the compressor's full lift (about 23 dB): it only opened
+  partway within a note.
+- Sim, pluck at drive 0.5 tone 0.3: energy above 1.5 kHz 12 dB down on the pick, within 1 dB of the
+  plain sound by 1 s, the same by 1.6 s; its brightness holds through the decay where the plain note
+  dulls. Level unchanged; drive 0.95 or tone 0.8 unchanged. Builds, not yet tested on hardware.
+- Warm attack opens half as quick: `WARM_ATTACK_OPEN_LIFT_DB` 9 to 18, `WARM_ATTACK_OPEN_MS` 120 to 240.
+  Sim, drive 0.5 tone 0.3, above 1.5 kHz against the plain sound: -8 dB at 0.6 s (was -4), -5 at
+  1 s (was -1), -3 at 1.6 s, within 1 dB at 2.2 s. Builds.
+
+### 2026-11-16: envelope filter: drive or chorus, high pass at a brighter tone
+
+- `envelopeFilterAmount`: from the drive (in over 0.15 to 0.25, out over 0.75 to 0.85) or the chorus
+  (modulation in over 0.1 to 0.25, out as the flanger takes over); either alone gives
+  `ENVELOPE_FILTER_SINGLE` (0.65), both the full amount. The compressor now keeps running while it's
+  on (`compressorIdle`), as the filter follows its gain.
+- Split by the tone: `configWarmAttack` (the low pass) fades out over tone 0.55 to 0.75 (was 0.4 to
+  0.6); `configThinAttack`, new, takes over there: a 2-pole high pass, closed at
+  `THIN_ATTACK_CLOSED_HZ` (600) on the pick, open at `THIN_ATTACK_OPEN_HZ` (30, transparent) on the
+  same envelope.
+- Sim, pluck, energy above 1.5 kHz / below 300 Hz against the unfiltered sound: tone 0.3, drive 0.5
+  alone -9 dB highs on the pick (was -12), chorus 0.4 alone -9 (was off), both -12; tone 0.85, drive
+  alone lows -2 dB on the pick, drive and chorus -10, filled back in by 1.6 to 2.2 s. Builds, not
+  yet tested on hardware.
+- Reworked: one envelope over the note instead of a tone split. `configEnvelopeFilter` = the
+  drive/chorus amount times the tone window (in over 0.15 to 0.35, full to 0.55, out by 0.75). The low
+  pass closes on the pick and opens as the compressor lifts the decay; as it opens, a 2-pole high pass
+  (`ENVELOPE_HIGHPASS_HZ` 250) fades in by the same openness, replacing it. `configWarmAttack`,
+  `configThinAttack` and `THIN_ATTACK_*` removed. Sim, drive 0.5 + chorus 0.4, tone 0.45: highs
+  -13 dB on the pick, level with the plain sound by 1 s, then +4 dB at 1.6 s and +7 at 2.2 s as the
+  high pass thins the ring; tone 0.1 and 0.85 unchanged. Builds.
+
+### 2026-11-16: envelope tone window wider, chorus fully wet with it, chorus depth trimmed
+
+- `envelopeToneWindow`: in over 0.15 to 0.35, full to 0.6, out by 0.85 (was full to 0.55, out by 0.75).
+- `configChorusMix` heads to fully wet by the tone window times `chorusEngaged` (modulation in over 0.1
+  to 0.25, out with the flanger takeover), so with the envelope going the chorus is all wet; with the
+  chorus off nothing changes. First version scaled it by the envelope's strength: only 0.92 wet with
+  the chorus alone as a trigger.
+- `CHORUS_DEPTH_TRIM` (0.85) on `configChorusModulationScale`: 15% less swing everywhere (0.84 to
+  0.71 ms at modulation 0.3).
+- Sim: chorus all wet is about 4 to 5 dB louder per side than the 0.43 mix it replaces, and very wide
+  (correlation -0.45 to -0.67), with no dry signal to anchor the centre. Builds.
+- Envelope sweeps from warm to thin twice as fast: `WARM_ATTACK_OPEN_LIFT_DB` 14 to 7,
+  `WARM_ATTACK_OPEN_MS` 240 to 120. Builds.
+
+### 2026-11-16: flanger pushed back, swell on the chorus envelope
+
+- Flanger later on the modulation pot: `configFlangerTakeover` 0.75 to 0.9 (was 0.6 to 0.75), its depth,
+  speed and feedback deepen over 0.9 to 1 (was 0.75 to 1); `configChorusPosition` spread over 0 to 0.75
+  (was 0.6) to match.
+- New `configSwell` (envelope tone window times modulation in over 0.5 to 0.55, out with the flanger
+  takeover, so full over about 0.55 to 0.75, with the envelope filter on): picks fade in. Gain =
+  slow follower / fast follower of the input level (the fast one is the compressor's `trackingDryFast`;
+  the slow one rises with `SWELL_OPEN_MS` 150, falls at once), floored at `SWELL_FLOOR` (0.1, -20 dB).
+  Applied after the drive output gain, before the chorus, delay and reverb.
+- First version opened on the compressor's lift (2.5 dB): plucks came back too slowly, and a held note
+  kept resetting the compressor's reference to itself, so it stayed 19 dB down. The follower ratio
+  leaves held and decaying notes untouched.
+- Sim, chorus 0.65 tone 0.45: a pluck starts about 20 dB down, back to its normal level in about
+  175 ms; a held note swells in and then sits at its normal level. Builds, not yet tested on hardware.
+- Swell reworked ("still a very clear instant attack"): its own fast follower (`swellFast`, instant
+  rise, `SWELL_RELEASE_MS` 300 release) on the input before the clippers, which runs
+  `OVERSAMPLE_LATENCY` samples ahead of where the gain is applied, so it has a little lookahead (the
+  compressor's follower rises over its 15 ms attack, after a real pick's transient). Slower and
+  deeper: `SWELL_OPEN_MS` 150 to 400, `SWELL_FLOOR` 0.1 to 0.03 (-30 dB). Sim, sharp pick (instant
+  note plus a 3 ms click), peak against 600-800 ms in: 10-25 ms -23 dB (was -12), 50-100 ms -7 (was
+  +1), full by about 300-400 ms; drive 0.8 -27 dB rising to full by about 400 ms. Held notes settle at
+  their normal level. With the swell at 150 ms the fade was over in about 100 ms, too short to hear
+  as a fade. Builds.
+- Envelope low pass less restrictive: its closed point follows the tone pot, `WARM_ATTACK_CLOSED_HZ`
+  1.4 kHz (was 1 kHz) at tone 0.2 and under rising to `WARM_ATTACK_CLOSED_BRIGHT_HZ` 3.5 kHz at 0.8.
+  Sim, drive 0.5, highs above 1.5 kHz on the pick against no filter: tone 0.3 -5 dB (was -6), 0.5 -4
+  (was -9), 0.7 -2 (was -4); the ringing part unchanged. Builds.

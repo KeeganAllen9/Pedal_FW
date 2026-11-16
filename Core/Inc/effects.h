@@ -25,6 +25,8 @@
 #define FUZZ_GRIT_ENABLE 0
 /// @brief 1 = grit on the delay and reverb (configSpaceGrit): overdriven sends and wet rasp
 #define SPACE_GRIT_ENABLE 1
+/// @brief 1 = the space grit also dirties the delay (its send and repeats). 0 = reverb only
+#define SPACE_GRIT_ON_DELAY 0
 /// @brief 1 = the 2 kHz feedback guard on the output (configFeedbackGuard): fixed and dynamic cut,
 /// and the compressor lift pulled down on a feedback tone
 #define FEEDBACK_GUARD_ENABLE 1
@@ -179,6 +181,33 @@
 #define DRIVE_FOLLOW_GAIN_MAX 16.0f
 #define DRIVE_FOLLOW_GAIN_MIN 0.03f
 
+/// @brief envelope filter (configEnvelopeFilter) on the drive/fuzz, following the tracking compressor: a
+/// 2-pole low pass, closed (WARM_ATTACK_CLOSED_HZ) while the compressor holds the note down, at the
+/// pick, opening (to WARM_ATTACK_OPEN_HZ) as it lifts the decay; and as it opens a high pass
+/// (ENVELOPE_HIGHPASS_HZ) fades in to replace it. warm on the pick, brighter and thinner as it rings
+/// @brief closed low pass at the pick: WARM_ATTACK_CLOSED_HZ at tone 0.2 and under, rising to
+/// WARM_ATTACK_CLOSED_BRIGHT_HZ at tone 0.8 (spread in octaves)
+#define WARM_ATTACK_CLOSED_HZ 1400.0f
+#define WARM_ATTACK_CLOSED_BRIGHT_HZ 3500.0f
+#define WARM_ATTACK_OPEN_HZ 10000.0f
+/// @brief compressor lift at which the filter is fully open: about a second into a ringing note
+#define WARM_ATTACK_OPEN_LIFT_DB 7.0f
+/// @brief 2-pole high pass the envelope filter fades in as the note rings (fully in when the low pass is
+/// fully open). higher = thinner ring
+#define ENVELOPE_HIGHPASS_HZ 600.0f
+/// @brief swell (configSwell): picks fade in. the gain is a slow follower of the input level (rising
+/// with time constant SWELL_OPEN_MS, falling at once) over the fast one, so a new pick starts at
+/// SWELL_FLOOR (-30 dB) and fades in over about 2x SWELL_OPEN_MS; held and decaying notes untouched
+#define SWELL_FLOOR 0.03f
+#define SWELL_OPEN_MS 400.0f
+/// @brief release of the swell's fast follower (it rises at once). longer = less ripple on low notes
+#define SWELL_RELEASE_MS 300.0f
+/// @brief envelope filter amount from the drive or the chorus alone; both together give the full amount
+#define ENVELOPE_FILTER_SINGLE 0.65f
+/// @brief how fast the filter follows: closes in about this on a pick, opens over this as the note decays
+#define WARM_ATTACK_CLOSE_MS 2.0f
+#define WARM_ATTACK_OPEN_MS 120.0f
+
 /// @brief drive stage output gain at config = 1, 18 dB. 0 gives the inverse
 #define DRIVE_OUTPUT_GAIN_MAX 8.0f
 
@@ -225,6 +254,8 @@
 /// @brief stereo outputs: the chorus wet's left-right difference times this, 2 = 6 dB wider. its sum (what
 /// mono hears) is unchanged
 #define CHORUS_STEREO_WIDTH 2.0f
+/// @brief scales the chorus modulation depth everywhere. 0.85 = a little less swing than the configs give
+#define CHORUS_DEPTH_TRIM 0.85f
 /// @brief low-pass in the flanger feedback, keeps the resonance from whistling
 #define FLANGER_DAMPING_HZ 6000.0f
 
