@@ -14,7 +14,7 @@ typedef enum io_state_t {
     IO_STATE_ENABLED_STEREO = 0x03
 } io_state_t;
 
-/// @brief how the delay repeats are placed across the stereo outputs
+/// @brief stereo output: mono, plain stereo, or how the delay repeats are placed across the outputs
 typedef enum stereo_state_t {
     /// @brief both outputs carry the same mono signal
     STEREO_DISABLED = 0x00,
@@ -23,7 +23,9 @@ typedef enum stereo_state_t {
     /// @brief first repeat is centred, each later repeat steps further left
     STEREO_PANLEFT = 0x02,
     /// @brief first repeat is centred, each later repeat steps further right
-    STEREO_PANRIGHT = 0x03
+    STEREO_PANRIGHT = 0x03,
+    /// @brief stereo outputs: the chorus, flanger and reverb are spread, the repeats stay centred
+    STEREO_ENABLED = 0x04
 } stereo_state_t;
 
 /// @brief incremented every 20 ms by main

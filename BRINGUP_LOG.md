@@ -1344,3 +1344,126 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   before reading when the cache is on. I2C is blocking. The cache now covers the delay line and
   ages (AXI SRAM) and constants in flash; DTCM and ITCM are never cached. Builds; `dspLoad` not
   yet re-measured. If anything reads stale or the pots stop responding, this is the first suspect.
+
+### 2026-11-14: more idle stages skipped
+
+- `dspLoad` after ITCM/DTCM and the D-cache: 59% idle, 58% playing (was 82% at the same settings).
+- Now also skipped per block while their output isn't used, like the clippers and space effects:
+  the overdrive at mix 0 (`overdriveSilent`, drive 0), the drive follower at amount 0
+  (`followIdle`), and the tracking compressor at amount 0 with the fuzz and follower off
+  (`compressorIdle`, drive under 0.05). Output bit-identical in the PC sim (level sweep, space and
+  pop tests); block time at drive 0 about half (5.3 to 2.5 us, PC), at 0.03 5.6 to 4.7 us.
+- Not covered: the per-block config maths (small), and a bypass: `effectEnabled` (footswitch) and
+  `ioState` (jack detect) aren't set anywhere yet. Builds, not yet tested on hardware.
+
+### 2026-11-15: feedback guard around 2 kHz
+
+- New output stage before the tilt, both channels, only while `configFeedbackGuard` is in (the
+  higher of drive over 0.6 to 1 and reverb over 0.5 to 1):
+  - a peaking cut at `FEEDBACK_CUT_HZ` (2 kHz, Q 1.4): `FEEDBACK_CUT_STATIC_DB` (2) with the guard
+    fully in;
+  - plus a dynamic cut, up to `FEEDBACK_CUT_MAX_DB` (12) in all, following the share of the output
+    power in a narrow 2 kHz band (Q 3), measured before the cut and averaged over 150 ms: none
+    under -22 dB share, full at -8 dB. Normal playing sits around -15 to -29 dB, so it already cuts
+    1 to 6 dB extra at times. 20 dB/s in, 3 dB/s out;
+  - when the band clearly takes over (-12 to -4 dB share: a feedback tone, not playing) the
+    compressor's lift is pulled down too, by up to `FEEDBACK_LIFT_CUT_DB` (30): at high drive the
+    lift is most of the loop gain keeping a howl going, and the EQ cut alone only lowered the
+    howl's level (the fuzz and compressor made it back up). Normal playing never reaches it:
+    sustain unchanged in the sim.
+- Sim closed acoustic loop (output -> 5 ms -> 2 kHz resonance Q 4 -> gain -> input), drive 1,
+  reverb 0.8: loop gain 0.1 and 0.3 howled steadily at -15 dBFS without the guard; with it the
+  howl starts, then dies away to the noise (-46 dBFS). At 1.0 (very strong coupling) it still howls,
+  at -25 dBFS instead of -9. Builds, not yet tested on hardware.
+
+### 2026-11-15: low reverb pot leans to the delay when a tempo is set
+
+- New `spaceDelayFocus` (1 under reverb pot 0.4, 0 by 0.7, and only with a tap tempo set): the delay
+  repeats come up to 1.3x (`configDelayMix`), the reverb level down to 0.65x (`configReverbMix`)
+  and its decay shortened by 30% (`configReverbDecay`). Sim at reverb 0.3 with a 400 ms tap: repeats
+  2 to 3 dB stronger; unchanged with no tap set and at reverb 0.9. Builds, not yet tested on hardware.
+
+### 2026-11-15: delay sounded bitcrushed: loop gate removed
+
+- Measured the repeats for energy off the note's harmonics (sine burst, reverb muted). Clean at drive
+  0 (only the tape wow's close sidebands, -99 dB above 2 kHz; the age-based darkening made no
+  difference). At drive 1 the 12th repeat was at -31 dB with `SPACE_GRIT_GATE`, -47 without it,
+  the same as with all the space grit off. The dead zone trimmed a little off around zero every
+  pass, and at 0.99 feedback that piled up into a stair-step on the low-level detail: a bitcrusher.
+  At drive 0.85 it also killed the repeats outright by the 12th.
+- Removed: `SPACE_GRIT_GATE`, `spaceGritGate`, the dead zone in `loop_saturate`. The dirty send,
+  rasp and loop saturation stay. Without the gate the driven repeats sustain longer (drive 1 tail
+  holds near -42 dBFS rather than fading to -57 by 9 s); `DELAY_FEEDBACK_DRIVEN` (0.99) sets that.
+  Builds, not yet tested on hardware.
+
+### 2026-11-15: stereo output
+
+- The right channel was already live (SAI sends both slots; both DACs, line PGAs and line outputs
+  enabled; WM8904 defaults route the right slot to the right DAC, 0 dB, DAC_MONO off) but carried a
+  copy of the left: `stereoState` defaulted to `STEREO_DISABLED`, where the chorus, flanger and
+  reverb are summed to mono. The other modes were all delay placements (ping-pong, pan).
+- New `STEREO_ENABLED` (ioState.h), now the default: the chorus lines take their own side, the
+  flanger's right sweep runs a quarter cycle behind, the reverb's two taps go to their own sides;
+  the delay repeats stay centred. Ping-pong and pan modes unchanged. `ioState ==
+  IO_STATE_ENABLED_MONO` still collapses it to mono once jack detection sets it.
+- `codec_init` now writes both DAC digital volumes (R30/R31) to 0 dB, VU on the right write,
+  rather than relying on the reset value.
+- Sim, left vs right correlation: dry and delay 1.00, chorus 0.85, reverb 0.81, flanger 0.41, full
+  high-drive chain 0.48; side levels within about 1 dB except the flanger, whose sides differ with
+  where its slow sweep is. Builds, not yet tested on hardware.
+
+### 2026-11-15: fuzz grit, space grit and feedback guard switched off
+
+- The distortion sounded filtered and bitcrushed. Compile switches added (effects.h), all 0:
+  `FUZZ_GRIT_ENABLE` (`configFuzzGrit`: the second stage dead zone, offset, extra gain and rasp; the
+  dead zone is the same mechanism that bitcrushed the delay), `SPACE_GRIT_ENABLE` (`configSpaceGrit`:
+  overdriven sends, wet rasp), `FEEDBACK_GUARD_ENABLE` (`configFeedbackGuard`: the 2 kHz cut, dynamic
+  cut and lift pull-down). Each config returns 0 when off, so the code stays and costs nothing.
+- Sim with the reverb pot at 0: the level sweep and the fuzz harmonics and band balance at drive
+  0.85 and 1 are bit-identical to the build before the grit work. The driven space loops
+  (`configSpaceFeedbackDrive`, `SPACE_CLIP_LEVEL_DRIVEN` 0.03) are older and still on. Builds.
+
+### 2026-11-15: wider stereo chorus and flanger
+
+- Stereo modes only (mono unchanged): the chorus LFO's right side now runs `CHORUS_STEREO_PHASE`
+  (0.5, opposite) of a cycle from the left, was a quarter; the flanger's right sweep
+  `FLANGER_STEREO_PHASE` (0.5), was a quarter. In mono the chorus keeps a quarter (its sides are
+  averaged; opposite sweeps averaged would comb) and the flanger stays in step.
+- The chorus wet's left-right difference is widened by `CHORUS_STEREO_WIDTH` (2, +6 dB) before it is
+  mixed in; the sum is untouched, so mono hears the same. The phase change alone barely moved it:
+  the even dry blend, the same in both speakers, dominated.
+- Flanger bigger: `FLANGER_DELAY_MAX` 6 to 8 ms, `FLANGER_FEEDBACK_MAX` 0.75 to 0.85.
+- Sim, steady note, reverb 0, left vs right correlation: chorus top of range 0.70 to 0.09, chorus mid
+  0.86 to 0.43, flanger 0.23 to 0.37 (already wide); each side about 1.8 dB louder with the chorus,
+  the flanger up to 2.4 dB louder and peaking 0.38. Builds, not yet tested on hardware.
+
+### 2026-11-15: repeat darkening off
+
+- `RECENCY_MAXDARK` 0.6 to 0: the delay's feedback low pass no longer closes as repeats age, so every
+  repeat keeps the tone set by `configDelayTone`. The per-sample repeat age is still kept: the pan
+  modes use it to step each repeat across. Builds.
+
+### 2026-11-15: stereo reverb: stereo input, wider tail, ping-pong bounce
+
+- Stereo modes only. `reverb_process` takes the input's left-right difference as well
+  (`REVERB_STEREO_INPUT` 1): straight into the lines, added on those the left output reads, taken off
+  the right's. The tail's difference is widened by `REVERB_STEREO_WIDTH` (2). Reverb 0.8 alone on a
+  steady note: correlation 0.83 to 0.45. Neither of these made the reverb ping-pong: the stereo input
+  is swamped by its own diffused middle and feedback, and the widening put the reverb in both
+  speakers, so ping-pong repeats at high reverb were a little less separated than before.
+- Ping-pong bounce: the reverb return pans side to side (`configReverbBounce`, reverb pot 0.3 to 0.8,
+  to `REVERB_BOUNCE_DEPTH` 0.8: +5 / -14 dB), a full cycle every two tap repeats so it swings with
+  the ping-pong delay, `REVERB_BOUNCE_FREE_HZ` (1.2) with no tempo, a clipped sine
+  (`REVERB_BOUNCE_SQUARENESS` 1.8) so it dwells on each side. Panning only the tail's middle (mono
+  exactly unchanged) did nothing audible: on a held note the two sides are largely opposite in phase,
+  the middle small. The whole return is panned instead; the mono sum moves by the pan times the
+  left-right difference (about +1 dB on average in the sim).
+- Sim at reverb 0.9, 400 ms tap: the left/right balance swings 8 to 10 dB every 0.8 s (was steady).
+  A held steady tone sits 5 dB to the left through the reverb (the lines ring differently for one
+  pitch); plucked notes are balanced within 1 dB. Builds, not yet tested on hardware.
+
+### 2026-11-15: space grit back on
+
+- `SPACE_GRIT_ENABLE` 1 (overdriven sends into the delay and reverb, wet rasp), first of the three
+  switched off, as it doesn't touch the dry distortion. `FEEDBACK_GUARD_ENABLE` and
+  `FUZZ_GRIT_ENABLE` still 0, to come back one at a time. Builds.

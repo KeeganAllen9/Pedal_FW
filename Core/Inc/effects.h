@@ -20,11 +20,19 @@
 #define TRACKING_COMPRESSOR_ENABLE 1
 /// @brief 1 = the drive follower after the clippers: the drive/fuzz output level follows the compressed input
 #define DRIVE_FOLLOW_ENABLE 1
+/// @brief 1 = fuzz grit at the top of the drive pot (configFuzzGrit): second stage gate, offset,
+/// extra gain, upper-mid rasp. off: its dead zone gave the fuzz a bitcrushed edge
+#define FUZZ_GRIT_ENABLE 0
+/// @brief 1 = grit on the delay and reverb (configSpaceGrit): overdriven sends and wet rasp
+#define SPACE_GRIT_ENABLE 1
+/// @brief 1 = the 2 kHz feedback guard on the output (configFeedbackGuard): fixed and dynamic cut,
+/// and the compressor lift pulled down on a feedback tone
+#define FEEDBACK_GUARD_ENABLE 1
 
 /// @brief feedback passes at which repeats reach full darkening
 #define RECENCY_FULL 12.0f
-/// @brief cutoff reduction at full darkening
-#define RECENCY_MAXDARK 0.6f
+/// @brief cutoff reduction at full darkening. 0 = off: every repeat has the same tone (was 0.6)
+#define RECENCY_MAXDARK 0.0f
 
 /// @brief high pass before the clipping
 #define OVERDRIVE_HIGHPASS_HZ 120.0f
@@ -202,13 +210,21 @@
 #define FLANGER_LENGTH 1024u
 /// @brief shortest flanger delay, 0.5 ms: the top of the sweep
 #define FLANGER_DELAY_MIN (0.0005f * SAMPLE_SPEED)
-/// @brief longest flanger delay at depth = 1, 6 ms: the bottom of the sweep
-#define FLANGER_DELAY_MAX (0.006f * SAMPLE_SPEED)
+/// @brief longest flanger delay at depth = 1, 8 ms: the bottom of the sweep
+#define FLANGER_DELAY_MAX (0.008f * SAMPLE_SPEED)
 /// @brief flanger LFO rate at speed = 0 and 1, Hz
 #define FLANGER_RATE_MIN 0.1f
 #define FLANGER_RATE_MAX 0.6f
 /// @brief flanger feedback at feedback = 1, must stay below 1
-#define FLANGER_FEEDBACK_MAX 0.75f
+#define FLANGER_FEEDBACK_MAX 0.85f
+/// @brief stereo outputs: how far apart the two sides' sweeps run, of a cycle. 0.5 = opposite, one side
+/// sweeping up as the other sweeps down, the widest whoosh. mono keeps the sides in step (flanger) or a
+/// quarter apart (chorus), since they're summed
+#define CHORUS_STEREO_PHASE 0.5f
+#define FLANGER_STEREO_PHASE 0.5f
+/// @brief stereo outputs: the chorus wet's left-right difference times this, 2 = 6 dB wider. its sum (what
+/// mono hears) is unchanged
+#define CHORUS_STEREO_WIDTH 2.0f
 /// @brief low-pass in the flanger feedback, keeps the resonance from whistling
 #define FLANGER_DAMPING_HZ 6000.0f
 
@@ -233,6 +249,35 @@
 
 /// @brief pan modes: change in position per repeat at pan speed = 1
 #define PAN_STEP_MAX 0.5f
+
+/// @brief feedback guard on the output: a peaking cut around FEEDBACK_CUT_HZ, the region that rings
+/// with high gain and long feedback. FEEDBACK_CUT_STATIC_DB with the guard fully in, deepening by
+/// up to FEEDBACK_CUT_MAX_DB in all while that region rings
+#define FEEDBACK_CUT_HZ 2000.0f
+#define FEEDBACK_CUT_Q 1.4f
+#define FEEDBACK_CUT_STATIC_DB 2.0f
+#define FEEDBACK_CUT_MAX_DB 12.0f
+/// @brief the extra cut follows the share of the output power in a narrow band there (Q
+/// FEEDBACK_DETECT_Q), measured before the cut: none under FEEDBACK_SHARE_START_DB, rising to the
+/// full FEEDBACK_CUT_MAX_DB at FEEDBACK_SHARE_FULL_DB. normal playing sits around -15 to -29 dB, so it
+/// already cuts a little; a ringing tail or feedback tone takes over the output and gets it all
+#define FEEDBACK_DETECT_Q 3.0f
+#define FEEDBACK_SHARE_START_DB -22.0f
+#define FEEDBACK_SHARE_FULL_DB -8.0f
+/// @brief averaging of the band and output power for the detector
+#define FEEDBACK_DETECT_MS 150.0f
+/// @brief how fast the extra cut deepens, and eases back, dB per second. fast attack: feedback builds quickly
+#define FEEDBACK_ATTACK_DB 20.0f
+#define FEEDBACK_RELEASE_DB 3.0f
+/// @brief once the band clearly takes over the output (a feedback tone, not playing), the
+/// compressor's lift is also pulled down, by up to FEEDBACK_LIFT_CUT_DB from FEEDBACK_LIFT_START_DB to
+/// FEEDBACK_LIFT_FULL_DB of share: the lift is most of the loop gain that keeps a howl going, which
+/// an EQ cut alone can't beat at high drive. normal playing peaks around -16 dB and never reaches it
+#define FEEDBACK_LIFT_CUT_DB 30.0f
+#define FEEDBACK_LIFT_START_DB -12.0f
+#define FEEDBACK_LIFT_FULL_DB -4.0f
+/// @brief output power under which the detector doesn't act (silence), -70 dBFS
+#define FEEDBACK_DETECT_FLOOR 1e-7f
 
 /// @brief split point of the output tilt
 #define OUTPUT_TILT_HZ 600.0f
@@ -260,7 +305,7 @@
 /// @brief line feedback at decay = 0
 #define REVERB_FEEDBACK_MIN 0.6f
 /// @brief line feedback at decay = 1, must stay below 1
-#define REVERB_FEEDBACK_MAX 0.950f
+#define REVERB_FEEDBACK_MAX 0.935f
 /// @brief line feedback with the space loops fully driven, past unity: the tail builds into a wall,
 /// held by the loop saturation
 #define REVERB_FEEDBACK_DRIVEN 0.99f
@@ -284,9 +329,6 @@
 /// out of the fizz band
 #define SPACE_GRIT_SEND_PRE_LOWPASS_HZ 3000.0f
 #define SPACE_GRIT_SEND_LOWPASS_HZ 4000.0f
-/// @brief grit: dead zone in the delay loop's saturation, of its level. the repeats break up and
-/// sputter as they fade. each pass loses about this much of the level, so keep it small
-#define SPACE_GRIT_GATE 0.04f
 /// @brief grit: upper-mid lift on the repeats and the reverb output, 2 = 6 dB over
 /// FUZZ_GRIT_PRESENCE_LOW_HZ to _HIGH_HZ
 #define SPACE_GRIT_PRESENCE 2.0f
@@ -297,6 +339,21 @@
 #define REVERB_TONE_RATIO 8.0f
 /// @brief level into the reverb lines
 #define REVERB_INPUT_GAIN 0.30f
+/// @brief stereo: how much of the input's left-right difference goes straight into the reverb lines,
+/// so reflections come back on the side the sound came from (the ping-pong and wide chorus carry on
+/// into the tail). 0 = mono in, as before
+#define REVERB_STEREO_INPUT 1.0f
+/// @brief stereo: the reverb's left-right difference times this, 2 = 6 dB wider. its sum is unchanged
+#define REVERB_STEREO_WIDTH 1.5f
+/// @brief stereo: the reverb return bounces between the speakers, ping-pong style: at the top of the
+/// reverb pot it swings to REVERB_BOUNCE_DEPTH of the way to each side (0.8 = +5 / -14 dB), a full
+/// left-right cycle every two tap repeats, or at REVERB_BOUNCE_FREE_HZ with no tempo set. left gains
+/// what right loses, so mono barely changes
+#define REVERB_BOUNCE_DEPTH 0.3f
+#define REVERB_BOUNCE_FREE_HZ 0.4f
+/// @brief how square the bounce is: the sine is scaled by this and clipped, so it dwells on each side
+/// and swings across quickly. 1 = plain sine
+#define REVERB_BOUNCE_SQUARENESS 1.8f
 
 /// @brief output held silent at start-up while the filters, compressor and follower settle on
 /// the real input, then faded in, so starting the pedal doesn't pop
