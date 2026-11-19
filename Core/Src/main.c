@@ -54,7 +54,9 @@ extern SAI_HandleTypeDef hsai_BlockB1;   ///< RX, sync slave
 #define WM_R18_PWR6      0x12u  ///< bit1 ADCL_ENA, bit0 ADCR_ENA
 #define WM_R20_CLK0      0x14u  ///< bit0 MCLK_DIV
 #define WM_R22_CLK2      0x16u  ///< bit2 CLK_SYS_ENA, bit1 CLK_DSP_ENA
-#define WM_R33_DAC1      0x21u  ///< DAC mute and filters, 0 = unmuted
+#define WM_R30_DAC_VOL_L 0x1Eu  ///< bit8 DAC_VU, bits7:0 DACL_VOL (C0h = 0 dB)
+#define WM_R31_DAC_VOL_R 0x1Fu  ///< bit8 DAC_VU, bits7:0 DACR_VOL (C0h = 0 dB)
+#define WM_R33_DAC1      0x21u  ///< DAC mute and filters, 0 = unmuted, bit12 DAC_MONO = 0 stereo
 #define WM_R44_LIN       0x2Cu  ///< bit7 LINMUTE, bits4:0 LIN_VOL
 #define WM_R46_LIN_IP    0x2Eu  ///< [5:4] L_IP_SEL_N, [3:2] L_IP_SEL_P, [1:0] L_MODE
 #define WM_R59_LINEOUTL  0x3Bu  ///< bit8 MUTE, bit7 VU, bit6 ZC, bits5:0 VOL
@@ -228,6 +230,13 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  // audio processing code into ITCM (zero wait states) before anything can run it
+  {
+    extern uint32_t _sitcm_text, _eitcm_text, _siitcm_text;
+    memcpy(&_sitcm_text, &_siitcm_text, (size_t)((uint8_t *)&_eitcm_text - (uint8_t *)&_sitcm_text));
+    __DSB();
+    __ISB();
+  }
 
   /* USER CODE END 1 */
 
@@ -277,6 +286,11 @@ int main(void)
 
   // flush-to-zero, so decaying feedback tails avoid slow denormals
   __set_FPSCR(__get_FPSCR() | (1u << 24));
+
+  // data cache on. safe now: the audio DMA buffers are non-cacheable (MPU region 7, just set) and
+  // the ADC callback invalidates adcRaw (its own 32-byte line) before reading it. everything else
+  // the cache covers is only touched by the CPU. DTCM (dsp state, stack) is never cached
+  SCB_EnableDCache();
 
   // audio clocks first: the codec needs MCLK for its start-up sequence
   audio_start();
@@ -432,7 +446,7 @@ static void MX_ADC1_Init(void)
   hadc1.Init.EOCSelection = ADC_EOC_SEQ_CONV;
   hadc1.Init.LowPowerAutoWait = DISABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
-  hadc1.Init.NbrOfConversion = 7;
+  hadc1.Init.NbrOfConversion = 8;
   hadc1.Init.DiscontinuousConvMode = DISABLE;
   hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIG_T6_TRGO;
   hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
@@ -456,7 +470,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_3;
+  sConfig.Channel = ADC_CHANNEL_5;
   sConfig.Rank = ADC_REGULAR_RANK_1;
   sConfig.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;
   sConfig.SingleDiff = ADC_SINGLE_ENDED;
@@ -470,7 +484,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_4;
+  sConfig.Channel = ADC_CHANNEL_18;
   sConfig.Rank = ADC_REGULAR_RANK_2;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
@@ -479,7 +493,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_5;
+  sConfig.Channel = ADC_CHANNEL_15;
   sConfig.Rank = ADC_REGULAR_RANK_3;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
@@ -488,7 +502,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_7;
+  sConfig.Channel = ADC_CHANNEL_19;
   sConfig.Rank = ADC_REGULAR_RANK_4;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
@@ -497,8 +511,9 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_8;
+  sConfig.Channel = ADC_CHANNEL_16;
   sConfig.Rank = ADC_REGULAR_RANK_5;
+  sConfig.SamplingTime = ADC_SAMPLETIME_1CYCLE_5;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -506,7 +521,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_9;
+  sConfig.Channel = ADC_CHANNEL_3;
   sConfig.Rank = ADC_REGULAR_RANK_6;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
@@ -515,8 +530,18 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_10;
+  sConfig.Channel = ADC_CHANNEL_9;
   sConfig.Rank = ADC_REGULAR_RANK_7;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure Regular Channel
+  */
+  sConfig.Channel = ADC_CHANNEL_10;
+  sConfig.Rank = ADC_REGULAR_RANK_8;
+  sConfig.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -963,6 +988,11 @@ static int codec_init(void)
     if (codec_update(WM_R44_LIN, 0x009Fu, 0x0005u) != HAL_OK) return -15;
 
     if (codec_set_line_volume_db(0) != 0) return -16;
+
+    // both DACs at 0 dB, so the right channel never rests on a reset default. DAC_VU on the right
+    // write updates both together
+    if (codec_write(WM_R30_DAC_VOL_L, 0x00C0u) != HAL_OK) return -17;
+    if (codec_write(WM_R31_DAC_VOL_R, 0x01C0u) != HAL_OK) return -18;
 
     // the input PGA and the ADC's high pass settle from the step of switching on, before the
     // DSP (and its high gains) start on the input

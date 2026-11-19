@@ -16,9 +16,9 @@ volatile bool effectEnabled = false;
 // ADC -------------------------------------------------------------
 
 /// @brief conversions per scan, must match NbrOfConversion in CubeMX
-#define ADC_CHANNEL_COUNT 5
+#define ADC_CHANNEL_COUNT 8
 /// @brief scan rank of the battery divider, 0-based
-#define ADC_BATT_RANK 4
+#define ADC_BATT_RANK 7
 /// @brief 12-bit full scale
 #define ADC_FULL_SCALE 4095.0f
 /// @brief raw readings outside MIN to MAX read as 0 or 1, so the pot ends are reachable
@@ -37,6 +37,9 @@ static const int8_t ADC_RANK_TO_POT[ADC_CHANNEL_COUNT] = {
     1,  // ch18 PA4 pot_2
     0,  // ch15 PA3 pot_1
     2,  // ch19 PA5 pot_3
+    4,  // ch16 PA0 pot_5
+    5,  // ch3  PA6 pot_6
+    6,  // ch9  PB0 pot_7 (Nucleo LD1's pin)
     -1, // ch10 PC0 batt_status_adc
 };
 
@@ -103,9 +106,9 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
 #define TAP_HOLD_MS 1000u
 /// @brief tap intervals averaged for the delay time
 #define TAP_AVERAGE_COUNT 4u
-/// @brief tempo LED: Nucleo LD1 (green) on PB0, high = on
-#define TAP_LED_PORT GPIOB
-#define TAP_LED_PIN  GPIO_PIN_0
+/// @brief tempo LED: Nucleo LD2 (yellow) on PE1, high = on. PB0 (LD1) is pot 7's input now
+#define TAP_LED_PORT GPIOE
+#define TAP_LED_PIN  GPIO_PIN_1
 /// @brief how long the tempo LED stays on each beat, ms
 #define TAP_LED_ON_MS 60u
 

@@ -152,6 +152,19 @@ SECTIONS
     . = ALIGN(4);
   } >FLASH
 
+  /* audio processing code, run from ITCM (zero wait states): copied from flash by main()
+   * before audio starts. dsp_block alone is about the size of the 16 KB I-cache */
+  .itcm_text :
+  {
+    . = ALIGN(4);
+    _sitcm_text = .;
+    *(.itcm_text)
+    *(.itcm_text*)
+    . = ALIGN(4);
+    _eitcm_text = .;
+  } >ITCMRAM AT> FLASH
+  _siitcm_text = LOADADDR(.itcm_text);
+
   /* used by the startup to initialize data */
   _sidata = LOADADDR(.data);
 

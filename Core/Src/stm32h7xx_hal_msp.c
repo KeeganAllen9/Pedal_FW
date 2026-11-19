@@ -117,24 +117,26 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* hadc)
     __HAL_RCC_GPIOB_CLK_ENABLE();
     /**ADC1 GPIO Configuration
     PC0     ------> ADC1_INP10
+    PA0     ------> ADC1_INP16
+    PA3     ------> ADC1_INP15
+    PA4     ------> ADC1_INP18
+    PA5     ------> ADC1_INP19
     PA6     ------> ADC1_INP3
-    PA7     ------> ADC1_INP7
-    PC4     ------> ADC1_INP4
-    PC5     ------> ADC1_INP8
     PB0     ------> ADC1_INP9
     PB1     ------> ADC1_INP5
     */
-    GPIO_InitStruct.Pin = batt_status_adc_Pin|linpot_3_Pin|linpot_4_Pin;
+    GPIO_InitStruct.Pin = batt_analog_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    HAL_GPIO_Init(batt_analog_GPIO_Port, &GPIO_InitStruct);
 
-    GPIO_InitStruct.Pin = linpot_1_Pin|linpot_2_Pin;
+    GPIO_InitStruct.Pin = GPIO_PIN_0|pot_1_Pin|pot_2_Pin|pot_3_Pin
+                          |GPIO_PIN_6;
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-    GPIO_InitStruct.Pin = linpot_5_Pin|linpot_6_Pin;
+    GPIO_InitStruct.Pin = GPIO_PIN_0|pot_4_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
@@ -184,18 +186,20 @@ void HAL_ADC_MspDeInit(ADC_HandleTypeDef* hadc)
 
     /**ADC1 GPIO Configuration
     PC0     ------> ADC1_INP10
+    PA0     ------> ADC1_INP16
+    PA3     ------> ADC1_INP15
+    PA4     ------> ADC1_INP18
+    PA5     ------> ADC1_INP19
     PA6     ------> ADC1_INP3
-    PA7     ------> ADC1_INP7
-    PC4     ------> ADC1_INP4
-    PC5     ------> ADC1_INP8
     PB0     ------> ADC1_INP9
     PB1     ------> ADC1_INP5
     */
-    HAL_GPIO_DeInit(GPIOC, batt_status_adc_Pin|linpot_3_Pin|linpot_4_Pin);
+    HAL_GPIO_DeInit(batt_analog_GPIO_Port, batt_analog_Pin);
 
-    HAL_GPIO_DeInit(GPIOA, linpot_1_Pin|linpot_2_Pin);
+    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_0|pot_1_Pin|pot_2_Pin|pot_3_Pin
+                          |GPIO_PIN_6);
 
-    HAL_GPIO_DeInit(GPIOB, linpot_5_Pin|linpot_6_Pin);
+    HAL_GPIO_DeInit(GPIOB, GPIO_PIN_0|pot_4_Pin);
 
     /* ADC1 DMA DeInit */
     HAL_DMA_DeInit(hadc->DMA_Handle);

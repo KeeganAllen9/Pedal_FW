@@ -57,20 +57,16 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define batt_status_adc_Pin GPIO_PIN_0
-#define batt_status_adc_GPIO_Port GPIOC
-#define linpot_1_Pin GPIO_PIN_6
-#define linpot_1_GPIO_Port GPIOA
-#define linpot_2_Pin GPIO_PIN_7
-#define linpot_2_GPIO_Port GPIOA
-#define linpot_3_Pin GPIO_PIN_4
-#define linpot_3_GPIO_Port GPIOC
-#define linpot_4_Pin GPIO_PIN_5
-#define linpot_4_GPIO_Port GPIOC
-#define linpot_5_Pin GPIO_PIN_0
-#define linpot_5_GPIO_Port GPIOB
-#define linpot_6_Pin GPIO_PIN_1
-#define linpot_6_GPIO_Port GPIOB
+#define batt_analog_Pin GPIO_PIN_0
+#define batt_analog_GPIO_Port GPIOC
+#define pot_1_Pin GPIO_PIN_3
+#define pot_1_GPIO_Port GPIOA
+#define pot_2_Pin GPIO_PIN_4
+#define pot_2_GPIO_Port GPIOA
+#define pot_3_Pin GPIO_PIN_5
+#define pot_3_GPIO_Port GPIOA
+#define pot_4_Pin GPIO_PIN_1
+#define pot_4_GPIO_Port GPIOB
 #define stereo_status_led_Pin GPIO_PIN_11
 #define stereo_status_led_GPIO_Port GPIOE
 #define effect_status_led_Pin GPIO_PIN_12

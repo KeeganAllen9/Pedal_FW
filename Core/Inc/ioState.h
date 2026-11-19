@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define LINPOT_COUNT 4
+#define LINPOT_COUNT 7
 
 /// @brief which jacks are connected
 typedef enum io_state_t {
@@ -20,9 +20,9 @@ typedef enum stereo_state_t {
     STEREO_DISABLED = 0x00,
     /// @brief repeats alternate left, right, left, ...
     STEREO_PINGPONG = 0x01,
-    /// @brief first repeat is centred, each later repeat steps further left
+    /// @brief the first repeat leans left (right side -6 dB), the second is fully left; the reverb tail drifts left as it ages
     STEREO_PANLEFT = 0x02,
-    /// @brief first repeat is centred, each later repeat steps further right
+    /// @brief the first repeat leans right (left side -6 dB), the second is fully right; the reverb tail drifts right as it ages
     STEREO_PANRIGHT = 0x03,
     /// @brief stereo outputs: the chorus, flanger and reverb are spread, the repeats stay centred
     STEREO_ENABLED = 0x04
