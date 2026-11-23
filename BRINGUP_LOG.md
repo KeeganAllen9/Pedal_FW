@@ -1537,7 +1537,7 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
 - Envelope sweeps from warm to thin twice as fast: `WARM_ATTACK_OPEN_LIFT_DB` 14 to 7,
   `WARM_ATTACK_OPEN_MS` 240 to 120. Builds.
 
-### 2026-11-16: flanger pushed back, swell on the chorus envelope
+### 2026-11-16: flanger pushed back, swell on the chorus envelope. **Dates stopped being tracked past this point**
 
 - Flanger later on the modulation pot: `configFlangerTakeover` 0.75 to 0.9 (was 0.6 to 0.75), its depth,
   speed and feedback deepen over 0.9 to 1 (was 0.75 to 1); `configChorusPosition` spread over 0 to 0.75
@@ -1565,3 +1565,256 @@ All pots pass through `POT_HYSTERESIS` in `ioState.c`.
   1.4 kHz (was 1 kHz) at tone 0.2 and under rising to `WARM_ATTACK_CLOSED_BRIGHT_HZ` 3.5 kHz at 0.8.
   Sim, drive 0.5, highs above 1.5 kHz on the pick against no filter: tone 0.3 -5 dB (was -6), 0.5 -4
   (was -9), 0.7 -2 (was -4); the ringing part unchanged. Builds.
+- Envelope tone window full to 0.7, out by 0.9 (was 0.6, 0.85). New high shelf in the envelope filter,
+  brought up with the high pass as the note opens: `ENVELOPE_SHELF_GAIN` 1.4 (+3 dB) above
+  `ENVELOPE_SHELF_HZ` 2.5 kHz. Sim, drive 0.5, highs above 1.5 kHz once ringing (1.6 to 2.2 s) against
+  no filter: tone 0.7 +9 to +10 dB (was +4), tone 0.8 +3 to +4 (was outside the window). Builds.
+- Fixed: the envelope filter gated the sustain soon after its high pass came in. The 600 Hz 2-pole
+  high pass took away the fundamental, most of a ringing note's level, leaving harmonics that die
+  fast. The drive follower made that up at drive 0.5 with the chorus off, but with the chorus on or
+  the drive low nothing did: sim, low E, chorus 0.3, drive 0, the note fell 10-11 dB under the
+  unfiltered one by about 2.5 s. Now the high pass replaces the low pass only `ENVELOPE_HIGHPASS_DEPTH`
+  0.8 of the way (lows 14 dB down, not gone), and a makeup gain matches the filtered level back to the
+  unfiltered one (followers at `ENVELOPE_MAKEUP_MS` 40 ms, lifting up to `ENVELOPE_MAKEUP_MAX` 5,
+  +14 dB, never cutting). Same case now within 1-2 dB through the whole decay; the ringing highs at
+  drive 0.5 are still +11 to +12 dB over no filter at tone 0.5-0.7. Also a low boost on the pick:
+  `ENVELOPE_PICK_LOW_GAIN` 1.6 (+4 dB) below `ENVELOPE_PICK_LOW_HZ` 250 Hz while the filter is closed,
+  gone as it opens. Builds.
+- Fixed: the envelope filter snapped shut on a note's tail. Its openness follows the compressor's
+  lift, and once the dry input sinks under `TRACKING_COMPRESSOR_LIFT_FLOOR` that lift fades out, which
+  the filter took for a new pick and closed on in 2 ms: the tail went dark just as it got quiet. Under
+  the floor it now closes over `WARM_ATTACK_TAIL_CLOSE_MS` (800 ms), so the next pick out of silence
+  still starts warm. Sim, G string 10th fret (349 Hz) at guitar levels: the envelope-on tail is now
+  within 1 dB of envelope-off. The remaining fast fall at the end of quiet, high notes is the
+  compressor's lift fading under the floor (about 3 dB out per dB in), envelope or not. Builds.
+- Reverb drift in the pan modes (`STEREO_PANLEFT` / `STEREO_PANRIGHT`), in place of the bounce: like
+  the repeats, the tail stays centred while it's fed and drifts to the near side as it ages, the far
+  side fading out. Its age is how far the reverb's input has fallen under its recent peak
+  (`REVERB_DRIFT_DB` 12 dB for the full drift); it drifts with a time constant of
+  `REVERB_DRIFT_REPEATS` 1.5 tap repeats (600 ms with no tempo) and comes back over 150 ms when
+  playing starts. Ping-pong and stereo on keep the bounce. Sim, pan right, reverb 0.7, no tap, after
+  the playing stops: far side -8 dB under the near at 250 ms, -13 at 500 ms, -17 at 750 ms. Builds.
+- Pan modes made much stronger: the repeats were hard to place (first repeat, the loudest, dead
+  centre; far side only -4 dB on the 2nd). The far side now fades from the first repeat on, twice as
+  fast (`configPanSpeed` 1.0, was 0.5). Sim, drive 0.5, reverb 0.7, 400 ms tap, near/far side: repeat
+  1 -26/-31 dB, repeat 2 -34/-52, repeat 3 -41/-70. Builds.
+- Swell given its own tone window (in over 0.15 to 0.4, out from 0.8 on a ramp ending at 1.2, so
+  half is left at the top) and no longer needs the envelope filter on (that stops at tone 0.9). Part
+  amounts now scale the dip in dB (gain^amount): blended linearly, 75% of it left the pick only
+  -3 dB down. Sim, drive 0.5, modulation 0.65, pick 10-25 ms in against the body: tone 0.3 -11 dB,
+  0.6 -23, 0.9 -15, 1.0 -7 (was -3 at 0.9, +2 at 1.0). Builds.
+- Reverb drift in the pan modes made harder and earlier: it now leans half way (`REVERB_DRIFT_BASE`
+  0.5, far side -6 dB) even while playing, goes fully over once the input has fallen 6 dB (was 12),
+  with a 0.5-repeat time constant (was 1.5; 200 ms without a tempo, was 600). Sim, pan right, reverb
+  0.7, no tap, far/near: while playing -10 dB (was -3), 250 ms after stopping -34 dB (was -8).
+- Reverb in the pan modes reworked from the drift to a jump: each pick puts the tail on the origin
+  side (away from the pan direction), it holds there one tap repeat (`REVERB_JUMP_HOLD_REPEATS`; 300 ms
+  without a tempo), then jumps to the near side with a 25 ms time constant (`REVERB_JUMP_MS`). Picks
+  are judged on the dry guitar (the swell's instant follower: over `REVERB_JUMP_PICK_LEVEL`, 1.5x the
+  level a block before, 80 ms lockout), so the delay repeats feeding the reverb don't set it off.
+  Sim, pan right, reverb 0.7, no tap, one pick: the tail on the left for 300 ms, then within 100 ms
+  the left falls from -41 to -71 dB while the right holds at -45 to -50. Builds.
+- Reverb jump in the pan modes made a slow, staged move: after the hold the near side fades in
+  (`REVERB_JUMP_MS` 250 ms time constant, was 25 then 85), the origin side staying up
+  `REVERB_JUMP_LINGER_MS` 250 ms longer before fading the same way; a pick brings it back over
+  `REVERB_JUMP_RETURN_MS` 85 ms. Two gains (near, origin) in place of the one pan. Sim, pan right,
+  reverb 0.9, no tap, one pick: left only to 300 ms, both sides 350 to 650 ms, then the left falls
+  from -46 to -63 dB by 950 ms while the right holds at -45 to -50. Builds.
+- Two reverb tanks in the pan modes, so an old tail doesn't hop back to the origin side on a new pick:
+  the diffusers are shared, and each pick switches the input to the other tank, which starts its own
+  hold-and-move from the origin; the tank it left keeps ringing where it is. Only the tail two picks
+  old, in the tank being reused, goes back. The second tank's lines (`reverbLinesSecond`, 50 KB) are
+  in AXI SRAM (`.delay_ram`, cleared in `Init_Effects`): DTCM has no room. A tank not being fed is
+  skipped once its output is under `REVERB_TANK_SILENT`, and the second one runs only in the pan
+  modes, so the extra time (about 10% of the DSP work in the PC sim) is only spent while two tails
+  overlap. `reverb_process` split into `reverb_diffuse` and `reverb_tank`; the presence boost now runs
+  on the summed return (linear, so the same). Other modes unchanged in the sim (repeat levels
+  identical). Origin hold also longer: `REVERB_JUMP_HOLD_REPEATS` 1.5 (was 1), 450 ms without a tempo
+  (was 300). Sim, pan right, reverb 0.9, picks at 1.0 and 1.8 s: after the second pick the first
+  tail holds on the right at -46 to -54 dB (one tank: fell to -75). Builds; dspLoad not yet measured.
+- Drive rework: the fuzz now takes over over drive 0.65 to 0.85 (was 0.55 to 0.75; the output-gain
+  curve's fuzz term moved with it). The overdrive is fed half by the tracking compressor
+  (`OVERDRIVE_COMPRESSED_SHARE` 0.5) for more sustain and an even clip, has an offset into its clipping
+  (`OVERDRIVE_BIAS` 0.3: even harmonics, the post-clip high pass takes the offset out), and its gain
+  keeps rising past drive 0.4, to 50x by 0.85 (was flat at 19x). Sim, 196 Hz sine: 2nd harmonic -21 to
+  -24 dB at drive 0.2 to 0.6 (was none); the pick's peak over the body unchanged within 1 dB; output
+  level across the drive pot within about 1 dB of before (drive 0.05 to 0.15 about 0.7 dB quieter).
+- Fuzz grit back on (`FUZZ_GRIT_ENABLE` 1), now a small share of the reverb's grit
+  (`FUZZ_GRIT_SHARE` 0.35 of configSpaceGrit), with no dead zone (`FUZZ_GRIT_GATE` 0, the bitcrush
+  source). Reverb grit harder: `SPACE_GRIT_SEND_DRIVE` 14 (was 8), `SPACE_GRIT_SEND_BIAS` 0.75 (was
+  0.6), `SPACE_GRIT_PRESENCE` 2.5 (+8 dB, was +6). Feedback guard eased: `FEEDBACK_CUT_STATIC_DB` 1.5
+  (was 2), dynamic cut from `FEEDBACK_SHARE_START_DB` -20 (was -22), release 4 dB/s (was 3). Builds.
+- Redesign: all pot bindings removed. Every effect reads its own fields of `effectSettings`
+  (`effect_settings_t` in effects.h, volatile, so fields can be set live in the debugger), and every
+  effect defaults to off (amount/mix 0, output tone flat, master mix 1): the pedal passes clean
+  guitar. No effect is switched by another any more (envelope filter from drive/chorus, swell from
+  the chorus, fuzz grit from the reverb grit, space drive and grit from drive x reverb, chorus wash
+  from the reverb, delay focus, chorus/flanger handover, feedback guard from drive/reverb, the drive
+  output-level curve): each has its own setting. Kept inside effects: overdrive and fuzz output
+  levels follow their own gain; the reverb diffusion thins with its size and the space drive; the
+  space drive pushes the delay feedback. The clean path through the drive stage now takes the
+  compressed signal (the compressor blends itself in by its amount), so the compressor works alone;
+  the master mix keeps the plain dry. To bind a pot: assign it to a field, e.g.
+  `effectSettings.reverbMix = pots[1];`. Sim: defaults against the input -27 dB (the input DC
+  blocker's phase), each effect alone changes the output, the pots have no effect. The PC sim
+  harnesses in the scratch dir that set `pots[]` no longer drive anything. Builds.
+- All grit removed: the fuzz grit (second-stage dead zone, offset, extra gain, rasp) and the space grit
+  (overdriven reverb/delay send, wet rasp), with their settings fields (`fuzzGrit`, `spaceGrit`),
+  switches (`FUZZ_GRIT_ENABLE`, `SPACE_GRIT_ENABLE`, `SPACE_GRIT_ON_DELAY`), defines and state. The
+  space drive (loop saturation) and the overdrive offset stay. Builds.
+- Pots 5 and 6 added to the ADC scan: pot 5 on PC3 (Nucleo A2, ADC1_INP13), pot 6 on PC2 (Nucleo A4,
+  ADC1_INP12), as ranks 6 and 7 after the battery. Done in `MX_ADC1_Init`'s USER CODE 2 section, not
+  in CubeMX, so a regenerate keeps it: on the H743 they're the PC3_C / PC2_C analog pads, reaching
+  ADC1 through the SYSCFG analog switches (closed there). `ADC_CHANNEL_COUNT` 7, `LINPOT_COUNT` 6,
+  `pots[4]` and `pots[5]`. Not bound to anything yet. Builds; not yet checked on hardware.
+- Settings struct (`effectSettings`) dropped again: back to the plain config functions, each now
+  returning a constant 0 (bottom of its range), except where 0 would itself change the clean sound:
+  `configMasterMix` 1, `configOutputTone` 0.5 (flat), `configDriveOutputGain` 0.5 (unity). Configs
+  derived inside an effect keep their formulas (overdrive/fuzz level from their gain, the chorus
+  settings from `configChorusPosition`, delay sustain, reverb diffusion). Sim: still passes clean
+  guitar (-27 dB against the input, the DC blocker). Builds.
+- Pots 5 to 7 added to the ADC scan: pot 5 PA0 (ADC1_INP16), pot 6 PA6 (INP3), pot 7 PB0 (INP9), as
+  ranks 6 to 8 after the battery, in `MX_ADC1_Init`'s USER CODE 2 section (delete it if they're
+  added in CubeMX later). `ADC_CHANNEL_COUNT` 8, `LINPOT_COUNT` 7, `pots[4]` to `pots[6]`. The tap
+  LED moved from LD1 (PB0, now pot 7) to LD2 (yellow, PE1). On the Nucleo, LD1 and its resistor are
+  still on PB0: open its solder bridge, or the LED clamps pot 7 above about 2 V. (The PC2/PC3 pots
+  5 and 6 from before were removed.) Builds; not yet checked on hardware.
+- Pots 5 to 7 now set up in CubeMX (regenerated): scan ranks 1-8 are PB1 pot 4, PA4 pot 2, PA3 pot 1,
+  PA5 pot 3, PA0 pot 5, PA6 pot 6, PB0 pot 7, PC0 battery. The USER CODE block that added them is
+  removed; `ADC_BATT_RANK` 7 and `ADC_RANK_TO_POT` match the new order. Tap LED stays on PE1 (LD2).
+  Builds; not yet checked on hardware.
+- New pot layout. Drive fixed, always on, at what the old drive pot gave at 0.4: overdrive fully in at
+  gain config 0.75 (about 19x), drive follower in, drive volume -3.2 dB; fuzz, envelope filter, swell
+  and space drive off. Pots:
+  1 (PA3) Comp: compressor amount over 0 to 0.3, then the heavy (`_TOP`) compression over 0.3 to 1.
+  2 (PA4) Tone: the overdrive's tone, 0.5 = its neutral voicing; output tilt flat, reverb tone fixed.
+  3 (PA5) Mod: chorus deepening over 0 to 0.75, flanger taking over 0.75 to 0.9, deepening to 1 (as
+  the old chorus pot; no wash).
+  4 (PB1) Rate: chorus about 0.35 to 3.8 Hz (1.2 Hz in the middle), flanger FLANGER_RATE_MIN to _MAX.
+  5 (PA0) Space: the old reverb pot, with no delay interaction (no delay focus, sustain or wow).
+  6 (PA6) Delay: repeat level up over 0 to 0.5 and a bit more to 1, feedback about one repeat low and
+  more over 0.4 to 1, wow over 0.7 to 1. Always available now: the tap tempo, or a 120 ms slapback
+  (`DELAY_DEFAULT_MS`) with no tap; skipped with the pot at 0. The reverb bounce and pan jump still
+  follow only a real tap.
+  Feedback guard from Space 0.5 or Comp 0.5 up, whichever is higher. Pot 7 (PB0) free.
+  Sim: Comp 0 at the clean level and decay; Comp 1 holds a pluck within 4 dB for 2.5 s; Delay 0.2 a
+  slapback 21 dB down, 0.5 13 dB down, 1 about 5 dB per repeat. Builds; not yet tried on hardware.
+- Envelope filter on the Comp pot (in over 0.1 to 0.4; its pick brightness follows Tone), and the
+  swell (pick fade-in) on the Space pot (in over 0.2 to 0.6). Sim: Comp 0.5, highs above 1.5 kHz on
+  the pick -29 dB (Comp 0: -22), ringing -23 at 1 s (Comp 0: -41); Space 0.7, the pick 10-25 ms in
+  18 dB under the body (Space 0: 9 dB over it), full by about 200 ms; Space 0.4 half of that. Builds.
+- Small pops with delay and chorus, two click sources fixed: (1) the feedback guard's cut filter
+  restarted with stale state whenever it switched back on (pot jitter at the Space/Comp threshold
+  could toggle it): its state is now cleared as it comes in (`feedbackCutWasOn`). (2) the delay,
+  skipped with the Delay pot at 0, read out the audio frozen in its line when it came back: the line
+  is now wiped as it goes while skipped (one store per sample). Guard eased: from Space or Comp 0.6
+  (was 0.5), `FEEDBACK_CUT_STATIC_DB` 1.0 (was 1.5), `FEEDBACK_CUT_MAX_DB` 9 (was 12), dynamic cut
+  from `FEEDBACK_SHARE_START_DB` -17 (was -20), `FEEDBACK_LIFT_CUT_DB` 20 (was 30). Swell now in
+  over Space 0.5 to 0.9 (was 0.2 to 0.6). If pops remain, check `dspLoad`: 100+ means overrun. Builds.
+- Pick attack less noticeable as Comp rises. A pick into a ringing note burst through: the
+  compressor was still lifting the tail, and its 15 ms detector let that lift through until it
+  caught up (sim, 3 to 40 ms after the pick: +10 to +12 dB over the body at Comp 1, +1 to +5 at
+  Comp 0). Now the detector attack goes from 15 ms to `TRACKING_COMPRESSOR_ATTACK_TOP_MS` 1 ms over
+  the Comp pot (`configTrackingCompressorAttack`), and the drive follower's attack slows with it
+  (`configDriveFollowAttack` = Comp). Sim, same case: Comp 0 +5, 0.3 +4, 0.6 +4, 1 +3; from silence
+  at Comp 1 the pick is level with the body. Builds.
+- Chain order: the delay moved after the flanger, in parallel with the reverb. Both are fed the
+  chorused, flanged signal; the reverb takes it before the repeats are added, so the repeats don't
+  run into the reverb (and the delay was already not fed by it). Order now: compressor, overdrive,
+  envelope (off), follower, drive volume, swell, chorus, flanger, then delay and reverb side by side,
+  output mix, guard, tilt, limiter. Sim: repeats unchanged (delay 0.5: -25, -39, -53 dB ...), the
+  reverb tail with the delay on the same as without it. Builds.
+- Chorus much deeper before the flanger: the deep part of its LFO depth 0.35 (was 0.12), so the sweep
+  reaches about +/-2.7 ms (was 1.3) by Mod 0.75. Top modulation speed doubled: the Rate pot's upper
+  half rises faster, chorus to about 7.6 Hz at Rate 1 (was 3.8; 3.2 Hz at the deepest chorus, was
+  1.6), the bottom half unchanged; `FLANGER_RATE_MAX` 1.2 Hz (was 0.6). Pitch swing at the deepest
+  chorus: about 14 cents at Rate 0.5, 90 at Rate 1. Builds.
+- Issue: no audio at all through the amp, not even noise; `inPeak` and `outPeak` very low, while codec
+  I2C still seemed to work. Fixed by pressing the breadboard components back down; the exact cause
+  wasn't found, possibly a loose I2C pull-up. If it comes back, check in Live Watch: `codecReady` /
+  `codecError` (an init that fails part way can leave the analog side off with I2C still answering),
+  `audioBlocks` rising about 1500/s, and the exact `inPeak` (0 = no audio data: MCLK on PE2 or ADC
+  data on PE3; a few counts = ADC running, analog side dead: AVDD, input, or analog ground).
+- Chorus reverted from the much deeper / 2x faster version (it sounded wrong), then: depth at the top
+  15% over the original (deep part 0.153, was 0.12: about +/-1.5 ms of sweep), and the Rate pot's
+  speed range 15% wider around the same 1.2 Hz middle (about 0.31 to 4.5 Hz, was 0.38 to 3.8). The
+  flanger keeps `FLANGER_RATE_MAX` 1.2 Hz from the faster version. Builds.
+- Flanger top speed back to the original: `FLANGER_RATE_MAX` 0.6 Hz (was 1.2). Builds.
+- Delay louder: send unity (`configDelayStrength` 1, was 0.5), repeat mix 0.6 by Delay 0.5 and 1 at the
+  top (was 0.45 and 0.6). The first repeat against the dry: Delay 0.25 -11 dB, 0.5 -5, 0.75 -2, 1 level
+  with it (was -11 at the top). Builds.
+- Delay repeats blending and burying the dry: delay wow off (`configDelayWow` 0, it detuned each
+  repeat), and delay ducking added. The repeats' mix is pushed down by up to `DELAY_DUCK_DB` 9 dB
+  (amount `configDelayDuck`, over Delay 0.3 to 1) while the dry guitar is near its recent peak (the
+  swell's instant follower against the compressor's reference), coming back as it falls
+  `DELAY_DUCK_RANGE_DB` 18 dB under it; nothing under `DELAY_DUCK_FLOOR` (noise). Only the mix is
+  ducked, so the repeats written meanwhile come back full. Sim, Comp 0.5, Delay 1, one 2 s note:
+  repeats 7 to 9 dB under the dry while it plays (were level with it), easing back as it fades,
+  full after it stops. Builds.
+- Fuzz removed entirely: its configs, `fuzz_process` / `fuzz_stages`, state, ramps, the per-block
+  setup, the fuzz input gain from the compressor, the overdrive/fuzz skip flags, and every `FUZZ_*`
+  define. The compressor's output is now `compressorOut`. `DRIVE_FOLLOW_ATTACK_FUZZ_MS` renamed
+  `DRIVE_FOLLOW_ATTACK_SLOW_MS` (the follower's slow attack, now on the Comp pot). It was already at
+  mix 0, so the sound is unchanged. Builds (about 800 bytes smaller).
+- Pot 3 split into Delay / Mod: neutral in the middle (nothing over 0.48 to 0.52, `POT_SPLIT_DEADBAND`),
+  0.52 to 1 = the old Mod pot's 0 to 1 (chorus into flanger), 0.48 down to 0 = the old Delay pot's 0 to
+  1. So it's modulation or delay, not both. The separate Delay pot (pot 6, PA6) is removed; pots 6 and
+  7 are free. Builds.
+- TEMPORARY pre-drive on pot 6 (PA6): a simulated drive pedal in front of the whole chain (right
+  after the input DC blocker, so the dry path and every follower see it too), for testing the pedal
+  after other pedals. High pass 120 Hz, offset clip at 2x with ADAA, DC removal, 2-pole low pass at
+  5 kHz; gain 3x to 300x over the pot (mix fades in over its first 5%), output level set so a 0.2 peak
+  comes back at 0.2 (`PRE_DRIVE_*`). Off (skipped) at 0. Sim: at full, a pluck starts about 6 dB
+  louder and holds level far longer (a drive compresses); block time up about 2.5 us in the PC sim
+  (check `dspLoad`). Builds.
+- TEMPORARY pre-drive moved to after the compressor: the clean path and the overdrive both take the
+  pre-driven compressed signal; the compressor's detector, the swell and the delay ducking still
+  follow the plain guitar. Sim, Comp 0.6 with the pre-drive full: the note holds within 1 dB for 2.5 s,
+  no pick spike. Chorus mix lighter at the bottom of its half: eases up (power 1.5) to 0.4 by Mod 0.4
+  (was 0.4 by about 0.2): Mod 0.1 0.05 (was 0.27), 0.2 0.14 (was 0.40), 0.3 0.26; unchanged from 0.4.
+  Builds.
+- Internal feedback with the TEMPORARY pre-drive. The DSP chain itself is stable (sim, every pot at
+  its worst: a click dies away, faint input noise settles flat), so it's an analog loop, output
+  leaking back to the input (breadboard wiring and ground, or guitar and amp). The pre-drive added
+  about 26 dB of small-signal gain (faint noise: -70 dBFS out with it, -96 without), enough to close
+  the loop. Fixed with a gate on the pre-drive: under `PRE_DRIVE_GATE_LEVEL` (-50 dBFS on the plain
+  guitar, the compressor's detector) its gain falls with the level. Sim: noise between notes -120
+  dBFS (was -70); a note at Comp 0.6 still holds for about 3 s. Builds.
+- Feedback with the compressor engaged: reproduced in the sim with the output leaking back to the
+  input (3 ms, -30 to -15 dB, as through breadboard wiring or an amp): at Comp 1 a -30 dB leak held a
+  howl at -24 dBFS forever. The compressor's lift (24 to 40 dB on quiet signals) closes the loop; the
+  old guard only covers the 2 kHz region and from Comp 0.6. New howl guard, any frequency: a note
+  starts with a pick and decays, a howl has no pick and holds. With no pick for `HOWL_NO_PICK_MS`
+  400 ms, then the plain guitar's level holding (at least `HOWL_DECAY_RATIO` 0.98 of its 300 ms
+  follower) for `HOWL_HOLD_MS` 300 ms without a break, the compressor's lift and the pre-drive's gain
+  come down at 20 dB/s, up to 40 dB, and keep going until the next pick (which resets it) or the
+  input reaching the noise (`HOWL_FLOOR` -70 dBFS, easing back 6 dB/s). Sim: every leak case dies
+  within about 1 to 3 s of the howl taking over (with the pre-drive too); normal notes, including a
+  quiet G 10th fret at Comp 1, identical to no guard. Builds.
+- Volume jumps with the compressor and the TEMPORARY pre-drive both on: since the pre-drive moved
+  after the compressor, the drive follower's reference was the pre-driven signal, so the output
+  loudness followed the pre-drive (sim, steady plucking: -25 dBFS at pre-drive 0, -15 at full). The
+  follower's reference is the plain compressed signal again (`compressorPlain`); the pre-drive only
+  changes the tone. Now within 1.5 dB across the pre-drive at every Comp setting; a note's sustain set
+  by Comp alone (the pre-drive no longer adds its own); the howl guard still catches a -20 dB leak.
+  Builds.
+- Tone pot now also sets the chorus brightness: the chorus wet low pass from `CHORUS_WET_DARK_HZ` 1.5 kHz
+  at Tone 0 to `CHORUS_WET_BRIGHT_HZ` 12 kHz at 1 (about 4.2 kHz in the middle, as before), in place
+  of the darkening with chorus depth. And a treble shelf on the output over Tone 0.85 to 1, up to
+  `OUTPUT_TREBLE_MAX` +6 dB over `OUTPUT_TREBLE_HZ` 4 kHz. Sim, share above 4 kHz on a pluck: chorus
+  off, Tone 0.2/0.5/0.85/1: -46/-38/-30/-24 dB; deep chorus: -58/-43/-31/-25. Builds.
+- 80s plate at low-ish Space (`configReverbPlate`: in over 0.08 to 0.18, full to 0.45, back to the hall
+  by 0.6): decay at least `REVERB_PLATE_DECAY` 0.88 (about 2 s), lines at 75% (`REVERB_PLATE_SIZE`
+  -0.5, denser), input diffusion 20% stronger, the tail at full brightness, and the reverb input
+  high-passed (2-pole, `REVERB_PLATE_LOWCUT_HZ` 300 Hz). Sim, Space 0.3, a short pluck's tail: about
+  30 dB/s decay (hall 55), share above 4 kHz -36 dB (hall -47), the lows thinner; Space 0.7 unchanged.
+  Builds.
+- Micro pitch shifter added, not bound to a pot (`configPitchMix` 0, skipped; `configPitchCents` 12):
+  a stereo doubler after the flanger (so the delay and reverb take it), the left side shifted up and the
+  right down, each blended half and half with the dry at mix 1. A delay line (`pitchLine`, 4096 samples
+  in AXI SRAM, cleared in `Init_Effects` and when it switches off) read by two taps half a 40 ms window
+  apart (`PITCH_WINDOW`), sliding at the shift rate with triangular crossfades. Sim, fully wet, 440 Hz:
+  +12.3 / -12.4 cents, level within 1.8 dB through the crossfades; off, output unchanged. Builds.
+- `pitchLine` (micro pitch shifter, 16 KB) moved from AXI SRAM to DTCM (.bss): zero-wait, and out of the 16 KB D-cache the delay and second reverb share. DTCM now about 13 KB free (stack headroom). Builds.
+- Stack reservation raised to 4 KB (`_Min_Stack_Size` 0x1000 in STM32H743xx_FLASH.ld, was 1 KB), so the link fails if DTCM data would grow into the stack. DTCM about 10 KB unreserved after it. Builds.
+- TEMPORARY pre-drive removed (pot 6 free again): `pre_drive`, its configs, state, gate and `PRE_DRIVE_*` defines; the follower reference and the overdrive input are back to the plain compressed signal and guitar. The howl guard stays (it covers the compressor alone). Sim: Comp sustain as before, a -30 dB leak at Comp 1 still caught. Builds.

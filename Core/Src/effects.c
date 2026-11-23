@@ -24,7 +24,8 @@ ALWAYS_INLINE float hump(float x, float start, float peak, float endLevel)
 /// @brief pot 1 (PA3), "Comp": how hard the tracking compressor clamps, 0 = none, 1 = extreme, huge sustain
 ALWAYS_INLINE float potComp(void) { return pots[0]; }
 
-/// @brief pot 2 (PA4), "Tone": the drive's tone, 0.5 = its neutral voicing
+/// @brief pot 2 (PA4), "Tone": the drive's tone (0.5 = its neutral voicing) and the chorus's brightness;
+/// over the very top (0.85 to 1) a treble boost on the output too
 ALWAYS_INLINE float potTone(void) { return pots[1]; }
 
 /// @brief pot 3 (PA5), "Mod / Delay", split in two around a neutral middle (nothing on over 0.48 to
@@ -45,21 +46,10 @@ ALWAYS_INLINE float potSpace(void) { return pots[4]; }
 /// the tap tempo or a slapback without one
 ALWAYS_INLINE float potDelay(void) { return 1.0f - rise(pots[2], 0.0f, 0.5f - POT_SPLIT_DEADBAND); }
 
-/// @brief pot 6 (PA6), "Pre-drive", TEMPORARY: a big drive right after the compressor, to test the
-/// pedal with more drive into it. 0 = off
-ALWAYS_INLINE float potPreDrive(void) { return pots[5]; }
-
-// pot 7 (PB0, pots[6]) is free
+// pot 6 (PA6, pots[5]) and pot 7 (PB0, pots[6]) are free
 
 // effect parameters -------------------------------------------------------------
 // each config returns 0 to 1 (unless noted). the drive is fixed, always on; the pots set the rest
-
-/// @brief TEMPORARY pre-drive (a simulated drive pedal before the chain): its mix fades in over the
-/// first 5% of pot 6, so turning it on has no step
-ALWAYS_INLINE float configPreDriveMix(void) { return rise(potPreDrive(), 0.0f, 0.05f); }
-
-/// @brief pre-drive gain, 0 to 1 of PRE_DRIVE_GAIN_MIN to _MAX (exponential): over the rest of pot 6
-ALWAYS_INLINE float configPreDriveGain(void) { return rise(potPreDrive(), 0.05f, 1.0f); }
 
 /// @brief overdrive gain into the clipping, 0 to 1 of OVERDRIVE_GAIN_MIN to _MAX (exponential): fixed
 /// at 0.75, about 19x, a solid drive (what the old drive pot gave at 0.4)
@@ -158,8 +148,13 @@ ALWAYS_INLINE float configChorusFeedbackStrength(void) { return 0.15f - 0.1f * r
 /// @brief centre delay of the chorus lines: 7 ms, to 12 ms at the top. short, like a classic chorus
 ALWAYS_INLINE float configChorusDelay(void) { return 0.036f + 0.09f * rise(configChorusPosition(), 0.6f, 1.0f); }
 
-/// @brief chorus wet tone, 0 = CHORUS_WET_HZ, 1 = CHORUS_WET_WARM_HZ: warmer towards the top
-ALWAYS_INLINE float configChorusWarmth(void) { return rise(configChorusPosition(), 0.7f, 1.0f); }
+/// @brief chorus wet brightness, 0 = CHORUS_WET_DARK_HZ to 1 = CHORUS_WET_BRIGHT_HZ: the Tone pot (about
+/// 4.2 kHz in the middle, where it was)
+ALWAYS_INLINE float configChorusBrightness(void) { return potTone(); }
+
+/// @brief treble boost on the output, 0 to 1 of OUTPUT_TREBLE_MAX: only at the very top of the Tone pot,
+/// in over 0.85 to 1
+ALWAYS_INLINE float configTreble(void) { return rise(potTone(), 0.85f, 1.0f); }
 
 /// @brief chorus to flanger crossfade over Mod 0.75 to 0.9
 ALWAYS_INLINE float configFlangerTakeover(void) { return rise(potMod(), 0.75f, 0.9f); }
@@ -205,21 +200,26 @@ ALWAYS_INLINE float reverbAmount(void)
     return powf(amount, 0.75f);
 }
 
-/// @brief how long the reverb rings
-ALWAYS_INLINE float configReverbDecay(void) { return reverbAmount(); }
+/// @brief 80s plate, 0 to 1: low-ish on the Space pot, in over 0.08 to 0.18, full to 0.45, back to the
+/// hall by 0.6. brighter, denser (shorter lines, more diffusion), longer than its level suggests, and
+/// thin in the lows
+ALWAYS_INLINE float configReverbPlate(void) { return rise(potSpace(), 0.08f, 0.18f) * (1.0f - rise(potSpace(), 0.45f, 0.6f)); }
+
+/// @brief how long the reverb rings: with the plate, at least REVERB_PLATE_DECAY (about 2 s)
+ALWAYS_INLINE float configReverbDecay(void) { return reverbAmount() + configReverbPlate() * fmaxf(0.0f, REVERB_PLATE_DECAY - reverbAmount()); }
 
 /// @brief drift of the reverb line lengths, 0 to 1: comes in over the upper half of the Space pot
 ALWAYS_INLINE float configReverbModulation(void) { return rise(potSpace(), 0.4f, 1.0f); }
 
-/// @brief brightness of the reverb tail, 0 = dark, 1 = bright
-ALWAYS_INLINE float configReverbTone(void) { return 0.8f; }
+/// @brief brightness of the reverb tail, 0 = dark, 1 = bright: brightest with the plate
+ALWAYS_INLINE float configReverbTone(void) { return 0.8f + 0.2f * configReverbPlate(); }
 
 /// @brief level of the reverb added to the output
 ALWAYS_INLINE float configReverbMix(void) { return 0.8f * reverbAmount(); }
 
 /// @brief reverb line lengths, 0 = normal, 1 = REVERB_SIZE_MAX_PERCENT of normal: grows over the top
 /// of the Space pot, where it turns echoey
-ALWAYS_INLINE float configReverbSize(void) { return rise(potSpace(), 0.85f, 1.0f); }
+ALWAYS_INLINE float configReverbSize(void) { return rise(potSpace(), 0.85f, 1.0f) + REVERB_PLATE_SIZE * configReverbPlate(); }
 
 /// @brief stereo bounce of the reverb return, 0 to 1 of REVERB_BOUNCE_DEPTH: in over Space 0.3 to 0.8
 ALWAYS_INLINE float configReverbBounce(void) { return rise(potSpace(), 0.3f, 0.8f); }
@@ -229,11 +229,20 @@ ALWAYS_INLINE float configReverbBounce(void) { return rise(potSpace(), 0.3f, 0.8
 ALWAYS_INLINE float configReverbDiffusion(void)
 {
     // driven, the diffusion drops further, so the wall rings on the lines' own metallic resonances
-    return (1.0f - 0.6f * configReverbSize()) * (1.0f - 0.8f * configSpaceFeedbackDrive());
+    // and the plate is denser still
+    return (1.0f - 0.6f * fmaxf(0.0f, configReverbSize())) * (1.0f - 0.8f * configSpaceFeedbackDrive()) * (1.0f + REVERB_PLATE_DIFFUSION * configReverbPlate());
 }
 
 /// @brief pan modes: how far each repeat steps towards the side
 ALWAYS_INLINE float configPanSpeed(void) { return 1.0f; }
+
+/// @brief micro pitch shifter, dry to doubled: 0 = off (skipped), 1 = half dry, half shifted. not bound
+/// to a pot yet
+ALWAYS_INLINE float configPitchMix(void) { return 0.0f; }
+
+/// @brief micro pitch shift in cents: the left side up by this, the right side down (mono: both
+/// averaged). subtle doubling at 10 to 15
+ALWAYS_INLINE float configPitchCents(void) { return 12.0f; }
 
 /// @brief dry input to processed crossfade for the whole chain
 ALWAYS_INLINE float configMasterMix(void) { return 1.0f; }
@@ -261,6 +270,7 @@ __attribute__((section(".delay_ram"), aligned(32))) static float delayLine[DELAY
 __attribute__((section(".delay_ram"), aligned(32))) static uint8_t delayAge[DELAY_LENGTH];
 
 static void reverb_clear_second(void);
+static void pitch_clear(void);
 
 void Init_Effects(void)
 {
@@ -268,6 +278,7 @@ void Init_Effects(void)
     memset(delayLine, 0, sizeof delayLine);
     memset(delayAge, 0, sizeof delayAge);
     reverb_clear_second();
+    pitch_clear();
 }
 
 #if DSP_PASSTHROUGH
@@ -361,6 +372,10 @@ static float reverbLines[REVERB_ROOM(REVERB_LENGTH_0) + REVERB_ROOM(REVERB_LENGT
 __attribute__((section(".delay_ram"), aligned(32))) static float reverbLinesSecond[sizeof reverbLines / sizeof reverbLines[0]];
 /// .delay_ram is NOLOAD, so start-up code does not clear it
 static void reverb_clear_second(void) { memset(reverbLinesSecond, 0, sizeof reverbLinesSecond); }
+/// @brief micro pitch shifter line (the middle of the stereo signal), in DTCM (.bss): zero-wait, and kept
+/// out of the D-cache the delay and second reverb tank share. cleared again in Init_Effects
+static float pitchLine[PITCH_LENGTH];
+static void pitch_clear(void) { memset(pitchLine, 0, sizeof pitchLine); }
 /// @brief reverb diffuser audio
 static float reverbDiffusers[REVERB_DIFFUSER_COUNT][REVERB_DIFFUSER_MAX];
 DSP_FAST_DATA static const uint32_t REVERB_DIFFUSER_LENGTHS[REVERB_DIFFUSER_COUNT] = { 241u, REVERB_DIFFUSER_MAX };
@@ -384,7 +399,10 @@ static struct {
     float    spaceClipInverse;  ///< 1 / the loop saturation level, set per block
     float    reverbModulationPhase[REVERB_LINE_COUNT];  ///< line drift LFOs, 0 to 1
     float    reverbModulationDepth;  ///< smoothed, samples
-    float    chorusWarmth;      ///< smoothed configChorusWarmth
+    float    chorusBrightness;  ///< smoothed configChorusBrightness
+    float    treble;            ///< smoothed configTreble
+    float    trebleLowLeft;     ///< output treble shelf low-pass states
+    float    trebleLowRight;
     // feedback guard
     float    feedbackGuard;     ///< smoothed configFeedbackGuard
     float    feedbackDynamicDb; ///< extra cut while the region rings, dB
@@ -405,6 +423,13 @@ static struct {
     float    flangerDampLeft;   ///< flanger feedback low-pass states
     float    flangerDampRight;
     bool     chorusWasOff;      ///< skipped last block, its lines already cleared
+    bool     pitchWasOff;
+    uint32_t pitchWriteIndex;
+    float    pitchPhaseUp;      ///< micro pitch shifter: each side's read phase over the window, 0 to 1
+    float    pitchPhaseDown;
+    float    pitchStepUp;       ///< and its change per sample, set per block from the cents
+    float    pitchStepDown;
+    ramp_t   pitchMix;
     bool     flangerWasOff;
     bool     reverbWasOff;
     bool     feedbackCutWasOn;  ///< the feedback guard's cut ran last block
@@ -423,16 +448,6 @@ static struct {
     float    overdriveToneSecond;
     float    overdriveBass;
     float    overdriveThumpLow; ///< high-pass state after the clipping
-    upsampler_t   preDriveUp;   ///< TEMPORARY pre-drive: oversampling, ADAA, filters
-    downsampler_t preDriveDown;
-    float    preDriveClipPrevious;
-    float    preDriveHighpass;
-    float    preDriveLowFirst;
-    float    preDriveLowSecond;
-    float    preDriveDcLow;
-    ramp_t   preDriveGain;
-    ramp_t   preDriveLevel;
-    ramp_t   preDriveMix;
     upsampler_t   overdriveUp;
     downsampler_t overdriveDown;
     float    overdriveClipPrevious;   ///< ADAA state
@@ -537,6 +552,9 @@ static struct {
     ramp_t   reverbNearGain[REVERB_TANK_COUNT]; ///< and their per-sample ramps
     ramp_t   reverbOriginGain[REVERB_TANK_COUNT];
     float    reverbSizeHeld;    ///< size config after the deadband
+    float    reverbPlate;       ///< smoothed configReverbPlate
+    float    reverbLowCut;      ///< plate input low-cut states (2-pole)
+    float    reverbLowCutSecond;
     ramp_t   masterMix;
 
     float    outputLowLeft;     ///< output tilt low-pass states
@@ -732,25 +750,6 @@ static inline float downsample_2x(downsampler_t *down, float first, float second
     return sum;
 }
 
-/// @brief TEMPORARY: one sample of the pre-drive, a simulated drive pedal in front of the pedal. high
-/// pass (tightens the lows), a big offset clip at 2x with ADAA, the offset taken back out, then a
-/// 2-pole low pass against the fizz. level sets it near unity for a typical pick
-static inline float pre_drive(float x, float gain, float level)
-{
-    float highpassed = x - dsp.preDriveHighpass;
-    dsp.preDriveHighpass += ONEPOLE_COEFF(PRE_DRIVE_HIGHPASS_HZ) * highpassed;
-    float up[2];
-    upsample_2x(&dsp.preDriveUp, gain * highpassed, &up[0], &up[1]);
-    up[0] = soft_clip_adaa(&dsp.preDriveClipPrevious, up[0] + PRE_DRIVE_BIAS);
-    up[1] = soft_clip_adaa(&dsp.preDriveClipPrevious, up[1] + PRE_DRIVE_BIAS);
-    float clipped = downsample_2x(&dsp.preDriveDown, up[0], up[1]);
-    float centred = clipped - dsp.preDriveDcLow;
-    dsp.preDriveDcLow += ONEPOLE_COEFF(PRE_DRIVE_DC_HZ) * centred;
-    dsp.preDriveLowFirst  += ONEPOLE_COEFF(PRE_DRIVE_LOWPASS_HZ) * (centred - dsp.preDriveLowFirst);
-    dsp.preDriveLowSecond += ONEPOLE_COEFF(PRE_DRIVE_LOWPASS_HZ) * (dsp.preDriveLowFirst - dsp.preDriveLowSecond);
-    return level * dsp.preDriveLowSecond;
-}
-
 /// @brief one sample of overdrive: high pass and mid boost, clipping, then tone and bass EQ
 static inline float overdrive_process(float input, float gain, float level, float toneCoeff)
 {
@@ -867,6 +866,47 @@ static inline float loop_saturate(float x, float level)
 {
     if (level <= 0.0f) return x;
     return level * soft_clip(x * dsp.spaceClipInverse);
+}
+
+/// @brief one read of the micro pitch shifter: two taps over the window at phase and phase + 1/2,
+/// triangular crossfade, linear interpolation. the phase moves by step each sample
+static inline float pitch_read(float *phase, float step)
+{
+    float p = *phase + step;
+    p -= floorf(p);
+    *phase = p;
+    float q = p + 0.5f;
+    if (q >= 1.0f) q -= 1.0f;
+    float out = 0.0f;
+    for (int t = 0; t < 2; t++) {
+        float ph = (t == 0) ? p : q;
+        float delay = (float)PITCH_MIN_DELAY + (float)PITCH_WINDOW * ph;
+        float position = (float)dsp.pitchWriteIndex - delay;
+        if (position < 0.0f) position += (float)PITCH_LENGTH;
+        uint32_t below = (uint32_t)position;
+        float fraction = position - (float)below;
+        below &= PITCH_LENGTH - 1u;
+        uint32_t above = (below + 1u) & (PITCH_LENGTH - 1u);
+        float sample = pitchLine[below] + fraction * (pitchLine[above] - pitchLine[below]);
+        // 0 at the window's ends, where the tap jumps, 1 in the middle
+        float weight = 1.0f - fabsf(2.0f * ph - 1.0f);
+        out += weight * sample;
+    }
+    return out;
+}
+
+/// @brief one stereo sample of the micro pitch shifter: the middle of the signal into the line, the left
+/// read shifted up, the right down. mono: the two averaged
+static inline void pitch_process(float *left, float *right, stereo_state_t mode, float mix)
+{
+    pitchLine[dsp.pitchWriteIndex] = 0.5f * (*left + *right);
+    float up   = pitch_read(&dsp.pitchPhaseUp, dsp.pitchStepUp);
+    float down = pitch_read(&dsp.pitchPhaseDown, dsp.pitchStepDown);
+    dsp.pitchWriteIndex = (dsp.pitchWriteIndex + 1u) & (PITCH_LENGTH - 1u);
+    if (mode == STEREO_DISABLED) up = down = 0.5f * (up + down);
+    // half dry, half shifted at mix 1
+    *left  += 0.5f * mix * (up - *left);
+    *right += 0.5f * mix * (down - *right);
 }
 
 /// @brief one stereo sample of chorus: two lines, each feeding the other, each fed by its own side
@@ -1121,23 +1161,6 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
     float fadeStep = (fadeTo - fadeFrom) * (1.0f / (float)FRAMES);
     float fade = fadeFrom;
 
-    // pre-drive (TEMPORARY) ------
-    // its level brings a PRE_DRIVE_REFERENCE peak back to that peak, so a typical pick comes out about
-    // as loud as it went in, like a drive pedal set to unity
-    {
-        float gain = PRE_DRIVE_GAIN_MIN * powf(PRE_DRIVE_GAIN_MAX / PRE_DRIVE_GAIN_MIN, configPreDriveGain());
-        // gate: under PRE_DRIVE_GATE_LEVEL on the plain guitar (the compressor's detector) the gain
-        // falls with the level, dB for dB, so its huge small-signal gain can't lift the noise floor into
-        // a feedback loop through the wiring or the amp. notes open it fully
-        float gate = clampf(dsp.trackingDryFast * (1.0f / PRE_DRIVE_GATE_LEVEL), 0.0f, 1.0f);
-        // and the howl guard pulls its gain down with the compressor's lift (last block's cut)
-        float howl = fast_exp2(-dsp.howlCutDb * 0.1660964f);   // 10^(-dB / 20)
-        ramp_to(&dsp.preDriveGain,  fmaxf(1.0f, gain * gate * howl), smoothFast);
-        ramp_to(&dsp.preDriveLevel, PRE_DRIVE_REFERENCE / fmaxf(soft_clip(gain * PRE_DRIVE_REFERENCE), 1e-6f), smoothFast);
-        ramp_to(&dsp.preDriveMix,   configPreDriveMix(), smoothFast);
-    }
-    bool preDriveOff = dsp.preDriveMix.value < 0.001f && dsp.preDriveMix.smoothed < 0.001f;
-
     // drive ------
     ramp_to(&dsp.overdriveGain,   OVERDRIVE_GAIN_MIN * powf(OVERDRIVE_GAIN_MAX / OVERDRIVE_GAIN_MIN, configOverdriveDrive()), smoothFast);
     ramp_to(&dsp.overdriveLevel,  OVERDRIVE_LEVEL_MAX * configOverdriveLevel(), smoothFast);
@@ -1240,8 +1263,8 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
     ramp_to(&dsp.chorusDelayLeft,  dsp.chorusCentre + depthSamples * sinf(lfoAngle), 1.0f);
     float chorusRightOffset = (mode == STEREO_DISABLED) ? 0.5f * PI_F : 2.0f * PI_F * CHORUS_STEREO_PHASE;
     ramp_to(&dsp.chorusDelayRight, dsp.chorusCentre + depthSamples * sinf(lfoAngle + chorusRightOffset), 1.0f);
-    dsp.chorusWarmth += smoothFast * (configChorusWarmth() - dsp.chorusWarmth);
-    float chorusWetCoeff = ONEPOLE_COEFF(CHORUS_WET_HZ * powf(CHORUS_WET_WARM_HZ / CHORUS_WET_HZ, dsp.chorusWarmth));
+    dsp.chorusBrightness += smoothFast * (configChorusBrightness() - dsp.chorusBrightness);
+    float chorusWetCoeff = ONEPOLE_COEFF(CHORUS_WET_DARK_HZ * powf(CHORUS_WET_BRIGHT_HZ / CHORUS_WET_DARK_HZ, dsp.chorusBrightness));
 
     // delay ------
     dsp.wowPhase += DELAY_WOW_RATE_HZ * ((float)FRAMES / SAMPLE_SPEED);
@@ -1301,6 +1324,19 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
     // like the flanger, the delay, chorus and reverb are skipped while they add nothing
     bool delayOff  = dsp.delayMix.value < 0.0005f && dsp.delayMix.smoothed < 0.0005f && dsp.delaySend.smoothed < 0.0005f;
     bool chorusOff = dsp.chorusMix.value < 0.0005f && dsp.chorusMix.smoothed < 0.0005f;
+
+    // micro pitch shifter ------
+    // a delay line read by two taps PITCH_WINDOW apart, each sliding in delay at the rate that shifts the
+    // pitch by the ratio (a delay shrinking by (ratio - 1) per sample plays ratio times faster). as one
+    // tap reaches the end of the window and jumps back, the other is in the middle: triangular
+    // crossfades, summing to 1. at 12 cents a tap takes about 6 s to cross the window
+    ramp_to(&dsp.pitchMix, configPitchMix(), smoothFast);
+    {
+        float ratio = fast_exp2(configPitchCents() * (1.0f / 1200.0f));
+        dsp.pitchStepUp   = (1.0f - ratio) * (1.0f / (float)PITCH_WINDOW);
+        dsp.pitchStepDown = (1.0f - 1.0f / ratio) * (1.0f / (float)PITCH_WINDOW);
+    }
+    bool pitchOff = dsp.pitchMix.value < 0.0005f && dsp.pitchMix.smoothed < 0.0005f;
 
     // reverb ------
     float reverbFeedbackTarget = REVERB_FEEDBACK_MIN + (REVERB_FEEDBACK_MAX - REVERB_FEEDBACK_MIN) * configReverbDecay();
@@ -1384,6 +1420,8 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
     dsp.reverbDiffusion += smoothFast * (configReverbDiffusion() - dsp.reverbDiffusion);
     float reverbDampCoeff = ONEPOLE_COEFF(REVERB_TONE_MIN_HZ * powf(REVERB_TONE_RATIO, dsp.reverbTone));
     float reverbDiffuserGain = REVERB_DIFFUSER_GAIN * dsp.reverbDiffusion;
+    dsp.reverbPlate += smoothFast * (configReverbPlate() - dsp.reverbPlate);
+    float reverbPlate = dsp.reverbPlate;
     bool reverbOff = dsp.reverbMix.value < 0.0005f && dsp.reverbMix.smoothed < 0.0005f;
     // each tank runs while it has the input or is still ringing (the pan modes' second tank only
     // there); a silent one not being fed is skipped
@@ -1417,6 +1455,8 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
     }
     dsp.reverbWasOff  = reverbOff;
     dsp.chorusWasOff  = chorusOff;
+    if (pitchOff && !dsp.pitchWasOff) pitch_clear();
+    dsp.pitchWasOff   = pitchOff;
     dsp.flangerWasOff = flangerOff;
 
     // feedback guard ------
@@ -1513,6 +1553,10 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
     dsp.outputTone += smoothFast * (configOutputTone() - dsp.outputTone);
     float tiltHighGain = powf(OUTPUT_TILT_MAX, 2.0f * dsp.outputTone - 1.0f);
     float tiltLowGain  = 1.0f / tiltHighGain;
+    // treble: a high shelf over OUTPUT_TREBLE_HZ, up to OUTPUT_TREBLE_MAX at the top of the Tone pot
+    dsp.treble += smoothFast * (configTreble() - dsp.treble);
+    float trebleBoost = powf(OUTPUT_TREBLE_MAX, dsp.treble) - 1.0f;
+    bool trebleOn = trebleBoost > 0.001f;
 
     for (int i = 0; i < FRAMES; i++) {
         float overdriveGain    = ramp_next(&dsp.overdriveGain);
@@ -1545,9 +1589,6 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
         float reverbModulation[REVERB_LINE_COUNT];
         for (int k = 0; k < REVERB_LINE_COUNT; k++) reverbModulation[k] = ramp_next(&dsp.reverbModulation[k]);
         float masterMix        = ramp_next(&dsp.masterMix);
-        float preDriveGain     = ramp_next(&dsp.preDriveGain);
-        float preDriveLevel    = ramp_next(&dsp.preDriveLevel);
-        float preDriveMix      = ramp_next(&dsp.preDriveMix);
 
         // IN1L single-ended inverts the signal. DC must not build up in the feedback
         float raw = -s24_to_float(in[i * SLOTS]);
@@ -1563,15 +1604,6 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
 #else
         float compressorOut = clipperInput;
 #endif
-        // TEMPORARY pre-drive, after the compressor: the clean path and the overdrive both take the
-        // pre-driven compressed signal. the compressor's detector, the swell and the delay ducking still
-        // follow the plain guitar
-        float overdriveDirect = clipperInput;
-        if (!preDriveOff) {
-            float preDriven = pre_drive(compressorOut, preDriveGain, preDriveLevel);
-            compressorOut   += preDriveMix * (preDriven - compressorOut);
-            overdriveDirect += preDriveMix * (preDriven - overdriveDirect);
-        }
 
         // delay the dry and compressed paths by the clippers' oversampling latency
         uint32_t alignedRead = (dsp.alignedIndex + 1u == OVERSAMPLE_LATENCY + 1u) ? 0u : dsp.alignedIndex + 1u;
@@ -1587,7 +1619,7 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
         // drive
         if (!overdriveSilent) {
             // fed partly by the compressor (OVERDRIVE_COMPRESSED_SHARE), so it sustains and clips more evenly
-            float overdriveInput = overdriveDirect + OVERDRIVE_COMPRESSED_SHARE * (compressorOut - overdriveDirect);
+            float overdriveInput = clipperInput + OVERDRIVE_COMPRESSED_SHARE * (compressorOut - clipperInput);
             input += overdriveMix * (overdrive_process(overdriveInput, overdriveGain, overdriveLevel, overdriveToneCoeff) - input);
         }
         // envelope filter: before the follower, so it holds the level while the tone moves. low pass,
@@ -1653,6 +1685,13 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
             flanger_process(&left, &right, flangerMix, flangerFeedback, flangerDelayLeft, flangerDelayRight);
         }
 
+        // micro pitch shifter: the left a few cents up, the right down, each blended half and half
+        // with the dry (a doubler)
+        if (!pitchOff) {
+            float pitchMix = ramp_next(&dsp.pitchMix);
+            pitch_process(&left, &right, mode, pitchMix);
+        }
+
         // delay and reverb in parallel, both fed from here: the reverb takes the signal before the
         // repeats are added, so the repeats stay clean of it and it of them
         float spaceInLeft = left, spaceInRight = right;
@@ -1674,7 +1713,13 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
             // stereo in: the middle goes through the diffusers, the difference straight into the lines.
             // only the tank being fed gets them
             float reverbSideIn = REVERB_INPUT_GAIN * REVERB_STEREO_INPUT * 0.5f * (spaceInLeft - spaceInRight);
-            float diffused = reverb_diffuse(0.5f * (spaceInLeft + spaceInRight), reverbDiffuserGain);
+            // the plate's input is thinned under REVERB_PLATE_LOWCUT_HZ, as a plate sounds
+            float reverbMidIn = 0.5f * (spaceInLeft + spaceInRight);
+            dsp.reverbLowCut += ONEPOLE_COEFF(REVERB_PLATE_LOWCUT_HZ) * (reverbMidIn - dsp.reverbLowCut);
+            float lowCutFirst = reverbMidIn - dsp.reverbLowCut;
+            dsp.reverbLowCutSecond += ONEPOLE_COEFF(REVERB_PLATE_LOWCUT_HZ) * (lowCutFirst - dsp.reverbLowCutSecond);
+            reverbMidIn += reverbPlate * ((lowCutFirst - dsp.reverbLowCutSecond) - reverbMidIn);
+            float diffused = reverb_diffuse(reverbMidIn, reverbDiffuserGain);
             for (int t = 0; t < REVERB_TANK_COUNT; t++) {
                 if (!reverbTankOn[t]) continue;
                 bool fed = (t == (int)dsp.reverbActive);
@@ -1721,6 +1766,15 @@ DSP_FAST_CODE void dsp_block(const int32_t *in, int32_t *out)
         }
         finalLeft  = output_tilt(finalLeft, &dsp.outputLowLeft, tiltLowGain, tiltHighGain);
         finalRight = output_tilt(finalRight, &dsp.outputLowRight, tiltLowGain, tiltHighGain);
+        if (trebleOn) {
+            dsp.trebleLowLeft  += ONEPOLE_COEFF(OUTPUT_TREBLE_HZ) * (finalLeft - dsp.trebleLowLeft);
+            dsp.trebleLowRight += ONEPOLE_COEFF(OUTPUT_TREBLE_HZ) * (finalRight - dsp.trebleLowRight);
+            finalLeft  += trebleBoost * (finalLeft - dsp.trebleLowLeft);
+            finalRight += trebleBoost * (finalRight - dsp.trebleLowRight);
+        } else {
+            dsp.trebleLowLeft = finalLeft;
+            dsp.trebleLowRight = finalRight;
+        }
         fade += fadeStep;
         out[i * SLOTS + 0] = float_to_s24(fade * output_limit(finalLeft));
         out[i * SLOTS + 1] = float_to_s24(fade * output_limit(finalRight));
